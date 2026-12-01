@@ -1,18 +1,16 @@
-"""Pytest fixtures for isolated in-memory SQLite tests."""
+"""Pytest fixtures for isolated FastAPI API tests."""
+import tempfile
+from pathlib import Path
 import pytest
-from app import create_app
-from app.config import Settings
-from app.db import init_db
+from fastapi.testclient import TestClient
+from app.main import create_app
+from app.core.config import get_settings
 
 @pytest.fixture
-def app(tmp_path):
-    """Create an application backed by a fresh temporary database."""
-    settings = Settings(database_url=f"sqlite:///{tmp_path / 'test.db'}")
-    application = create_app(settings)
-    application.config.update(TESTING=True)
-    return application
-
-@pytest.fixture
-def client(app):
-    """Return a Flask test client."""
-    return app.test_client()
+def client(monkeypatch: pytest.MonkeyPatch):
+    """Create an app backed by a temporary SQLite database."""
+    with tempfile.TemporaryDirectory() as directory:
+        monkeypatch.setenv("DATABASE_PATH", str(Path(directory) / "test.db"))
+        get_settings.cache_clear()
+        with TestClient(create_app()) as test_client:
+            yield test_client
