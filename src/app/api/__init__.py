@@ -1,1 +1,1 @@
-"""REST API package."""
+"""HTTP API package."""
