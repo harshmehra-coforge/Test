@@ -1,6 +1,13 @@
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
 
-[tool.ruff]
-line-length = 100
+[project]
+name = "pc-broker-portal"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi", "uvicorn[standard]", "pydantic", "pydantic-settings"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
