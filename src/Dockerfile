@@ -1,4 +1,4 @@
-# Dockerfile
+# Minimal Dockerfile for P&C Insurance App
 FROM python:3.11-slim
 WORKDIR /app
 COPY . .
