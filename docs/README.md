@@ -1,33 +1,33 @@
-# Auto Insurance Quote & FNOL Claim App
+# Property & Casualty Insurance Broker Portal
 
-A self-contained Flask/SQLite scaffold implementing the quote, policy-binding, FNOL, and claim-status boundaries from the approved TSD. It is a local demonstration and is not production-ready insurance software.
-
-## Prerequisites
-
-Python 3.12 and a virtual environment.
+FastAPI + SQLite scaffold for the broker lifecycle: customers, submissions, local quote options, comparison, policy binding, policy inquiry, and FNOL claims. It is intentionally unauthenticated and has no external integrations; deploy only in a trusted environment.
 
 ## Run locally
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
+python -m venv .venv
+. .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env  # optional; export variables in your shell
-python run.py
+uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:5000`. The database schema is initialized for the local demo. API endpoints are under `/api/v1`: `POST /quotes`, `POST /policies`, `GET /policies/{id}`, `POST /claims`, `GET /claims/{id}`, `/healthz`, and `/readyz`.
+Open `http://localhost:8000/` or `/docs`. Set `DATABASE_PATH` to choose the SQLite file. The schema is initialized automatically and foreign keys are enabled.
 
-## Tests
+## Test
 
 ```bash
 pytest
 ```
 
-The suite contains the three required rating cases plus coverage-before-start and expired-policy/no-write checks, and API smoke tests.
+## Docker
+
+```bash
+docker build -t pc-broker-portal .
+docker run --rm -p 8000:8000 -v "$PWD/data:/data" pc-broker-portal
+```
+
+The `/data` volume preserves SQLite data across container restarts. Restrict network access because authentication, authorization, encryption, audit actors, carrier integrations, payment, document storage, and claims adjudication are out of scope. Product and rating rules are deterministic MVP placeholders and must be replaced with approved rules before production use.
 
 ## Implementation notes
 
-Business rules live in `app/services`, not route handlers. Rate values are demonstration assumptions: v1, USD, age 18 minimum, sedan/SUV/sports, and inclusive coverage dates. Replace `Base.metadata.create_all` with Alembic migrations and add authentication, authorization, TLS, backups, privacy controls, and PostgreSQL before any shared or public deployment.
-
-Future P&C enhancements: deductible/coverage-limit calculation and explainable, versioned fraud/anomaly scoring that routes claims for review rather than silently denying them.
+`PLAN.md` is the canonical implementation plan. Routes expose the TSD contracts and return structured domain errors with `br_ref`. Binding uses a unique quote-to-policy constraint and claim writes verify policy existence. The SPA is a no-build entry shell; feature forms can be added without changing API boundaries.
