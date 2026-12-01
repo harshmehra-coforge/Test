@@ -1,53 +1,51 @@
 """
-models.py
-SQLAlchemy ORM models for Customer, Policy, Quote, Claim.
+SQLAlchemy ORM models for Quote, Policy, Coverage, Claim.
 """
-from sqlalchemy import Column, String, Float, Date, ForeignKey
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Text, Boolean
 from sqlalchemy.orm import relationship
-
-Base = declarative_base()
-
-class Customer(Base):
-    """Customer entity: id, name, address, email."""
-    __tablename__ = 'customer'
-    id = Column(String, primary_key=True)
-    name = Column(String, nullable=False)
-    address = Column(String, nullable=False)
-    email = Column(String, nullable=False, unique=True)
-    # TODO: Add relationship to policies, quotes
-
-class Policy(Base):
-    """Policy entity: id, customer_id, type, effective/expiry, status, premium."""
-    __tablename__ = 'policy'
-    id = Column(String, primary_key=True)
-    customer_id = Column(String, ForeignKey('customer.id'))
-    type = Column(String, nullable=False)
-    effective_date = Column(Date, nullable=False)
-    expiry_date = Column(Date, nullable=False)
-    status = Column(String, nullable=False)
-    premium = Column(Float, nullable=False)
-    # TODO: Add relationship to customer, claims, quotes
+from database import Base
+import datetime
 
 class Quote(Base):
-    """Quote entity: id, customer_id, type, requested_coverage, rated_premium, status, created_at."""
-    __tablename__ = 'quote'
-    id = Column(String, primary_key=True)
-    customer_id = Column(String, ForeignKey('customer.id'))
-    type = Column(String, nullable=False)
-    requested_coverage = Column(Float, nullable=False)
-    rated_premium = Column(Float, nullable=False)
+    __tablename__ = "quote"
+    id = Column(Integer, primary_key=True, index=True)
+    applicant_name = Column(String, nullable=False)
+    state = Column(String, nullable=False)
+    coverage_amount = Column(Float, nullable=False)
+    term_years = Column(Integer, nullable=False)
+    rate = Column(Float, nullable=False)
     status = Column(String, nullable=False)
-    created_at = Column(Date, nullable=False)
-    # TODO: Add relationship to customer, policy
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    policies = relationship("Policy", back_populates="quote")
+
+class Policy(Base):
+    __tablename__ = "policy"
+    id = Column(Integer, primary_key=True, index=True)
+    quote_id = Column(Integer, ForeignKey("quote.id"))
+    policy_number = Column(String, nullable=False, unique=True)
+    status = Column(String, nullable=False)
+    issued_at = Column(DateTime, nullable=False)
+    cancelled_at = Column(DateTime, nullable=True)
+    quote = relationship("Quote", back_populates="policies")
+    coverages = relationship("Coverage", back_populates="policy")
+    claims = relationship("Claim", back_populates="policy")
+
+class Coverage(Base):
+    __tablename__ = "coverage"
+    id = Column(Integer, primary_key=True, index=True)
+    policy_id = Column(Integer, ForeignKey("policy.id"))
+    type = Column(String, nullable=False)
+    amount = Column(Float, nullable=False)
+    deductible = Column(Float, nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    policy = relationship("Policy", back_populates="coverages")
 
 class Claim(Base):
-    """Claim entity: id, policy_id, description, amount_claimed, date_of_loss, status."""
-    __tablename__ = 'claim'
-    id = Column(String, primary_key=True)
-    policy_id = Column(String, ForeignKey('policy.id'))
-    description = Column(String, nullable=False)
-    amount_claimed = Column(Float, nullable=False)
-    date_of_loss = Column(Date, nullable=False)
+    __tablename__ = "claim"
+    id = Column(Integer, primary_key=True, index=True)
+    policy_id = Column(Integer, ForeignKey("policy.id"))
+    loss_type = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    submitted_at = Column(DateTime, default=datetime.datetime.utcnow)
     status = Column(String, nullable=False)
-    # TODO: Add relationship to policy
+    policy = relationship("Policy", back_populates="claims")
