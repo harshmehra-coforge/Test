@@ -1,98 +1,108 @@
-# Auto Insurance Quote & FNOL App — Build Plan
+# Property & Casualty Insurance Broker Portal — Implementation Plan
 
-## 1. Stack and rationale
+## 1. Scope and traceability
+This scaffold implements the Architect TSD and upstream requirements for customer management, submission intake, local multi-product quote generation, coverage comparison, quote selection, policy binding, policy inquiry, and FNOL claim registration. Business identifiers are retained in module docstrings and route tags: BR-1 through BR-7 and NFR-DATA-01/NFR-AUD-01. The MVP uses deterministic local quote rules because external integrations are explicitly out of scope.
 
-- **Python 3.12 + Flask 3.x**: matches the approved TSD and keeps the modular monolith lightweight.
-- **SQLAlchemy 2.x + SQLite**: relational integrity, foreign keys, unique quote binding, and zero external services for local use.
-- **Server-rendered HTML + progressive JavaScript**: one self-contained browser experience; browser never owns authoritative rating or coverage rules.
-- **pytest**: isolated unit/service and API tests, including the three required rating cases and two coverage-validation cases.
+## 2. Stack and rationale
+- Python 3.11+, FastAPI, and Pydantic v2: typed REST contracts and OpenAPI generation.
+- SQLite via the standard-library `sqlite3` module: zero-service persistence matching the TSD; foreign keys and explicit transactions are enabled.
+- Layering: API routes -> services -> repositories -> SQLite, with schemas shared only at the contract boundary.
+- Static HTML/JavaScript SPA served by FastAPI: no frontend build tool or authentication, consistent with constraints.
+- pytest/httpx: unit and API integration skeleton; Docker packages a single process and `/data/portal.db` volume.
 
-Initial business assumptions are rating version `v1`, USD cents with half-up rounding, supported vehicles `sedan`, `suv`, `sports`, minimum eligible age 18, inclusive coverage dates, active policy status `ACTIVE`, and submitted claim status `SUBMITTED`. These require business approval before production.
+## 3. Module breakdown
+- `app/main.py`: application factory, static serving, exception and health wiring.
+- `app/core/`: environment settings, database connection, timestamps, and errors.
+- `app/models/`: Pydantic request/response contracts and domain enums.
+- `app/repositories/`: SQL persistence interfaces and concrete SQLite repositories.
+- `app/services/`: customer, submission, quote/comparison, policy, and claim workflows.
+- `app/api/routes/`: REST controllers matching TSD section 7.1.
+- `app/db/schema.sql`: normalized SQLite DDL for Customer, Submission, Quote, CoverageTerm, Policy, and Claim.
+- `app/static/`: single-page broker workflow shell.
+- `tests/`: mirrored API/service/persistence and end-to-end lifecycle skeleton.
 
-## 2. Module breakdown
-
-- `app/config.py`: environment-driven database, host, port, and debug settings.
-- `app/models.py`: Quote, Policy, and Claim SQLAlchemy entities and lifecycle constants.
-- `app/repositories.py`: persistence boundary for quote, policy, and claim reads/writes.
-- `app/services/rating.py`: deterministic age/vehicle rating and quote creation contract.
-- `app/services/policy.py`: eligible-quote binding, date validation, and policy lookup.
-- `app/services/claim.py`: FNOL validation, inclusive coverage check, claim creation, and status lookup.
-- `app/api/routes.py`: JSON REST endpoints under `/api/v1`; maps domain failures to stable error responses.
-- `app/web/routes.py` and templates/static assets: thin UI shell and progressive API client.
-
-## 3. Target folder structure
-
+## 4. Target tree
 ```text
-project/
+portal/
   app/
-    __init__.py              # Flask factory, database setup, route registration
-    config.py                # environment configuration
-    db.py                    # SQLAlchemy engine/session helpers
-    models.py                # Quote, Policy, Claim ORM models
-    repositories.py          # persistence interfaces and SQLite implementation
-    errors.py                # domain exceptions and HTTP mapping data
-    services/
-      __init__.py
-      rating.py              # premium and quote service
-      policy.py              # policy binding service
-      claim.py               # FNOL and claim status service
-    api/
-      __init__.py
-      routes.py              # REST API controllers
-    web/
-      __init__.py
-      routes.py              # browser shell route
-      templates/
-        index.html            # self-contained UI
-      static/
-        app.js                # progressive API client
-        styles.css             # minimal styling
+    __init__.py
+    main.py
+    core/__init__.py
+    core/config.py
+    core/database.py
+    core/errors.py
+    models/__init__.py
+    models/schemas.py
+    repositories/__init__.py
+    repositories/sqlite.py
+    services/__init__.py
+    services/workflows.py
+    api/__init__.py
+    api/dependencies.py
+    api/routes/__init__.py
+    api/routes/customers.py
+    api/routes/submissions.py
+    api/routes/quotes.py
+    api/routes/policies.py
+    api/routes/claims.py
+    db/schema.sql
+    static/index.html
+    static/app.js
   tests/
-    conftest.py              # isolated temporary SQLite fixtures
-    test_rating.py            # three premium rating tests
-    test_claim_validation.py  # before-start and after-end/expired checks
-    test_api.py                # API contract smoke tests
-  run.py                      # local entrypoint
-  requirements.txt            # pinned runtime/test dependencies
-  pyproject.toml              # pytest and tool configuration
-  Dockerfile                  # optional local container
-  .env.example                # safe environment template
-  .github/workflows/ci.yml    # CI stub
-  README.md                   # setup and local run instructions
+    conftest.py
+    test_customers.py
+    test_submissions.py
+    test_quotes.py
+    test_policies.py
+    test_claims.py
+    test_lifecycle.py
+  requirements.txt
+  pyproject.toml
+  Dockerfile
+  .dockerignore
+  .env.example
+  README.md
+  PLAN.md
 ```
 
-## 4. Dependency diagram
+## 5. API and persistence contracts
+- `POST/GET /customers`, `GET/PUT /customers/{id}`, and customer association endpoints.
+- `POST/GET/PUT /submissions/{id}`, `POST /submissions/{id}/generate-quotes`, and quote listing.
+- `GET /quotes/{id}`, `GET /quotes?submission_id=`, `POST /quotes/compare`, `POST /quotes/{id}/select`.
+- `POST/GET /policies` and `GET /policies/{id}`.
+- `POST/GET /claims` and `GET /claims/{id}`.
+- Errors use `{error, details, br_ref}`; timestamps are UTC ISO-8601 strings. Binding and FNOL writes are atomic and reject invalid foreign keys.
 
+## 6. Build order
+1. Create schema, settings, connection lifecycle, and repository primitives.
+2. Add typed contracts and domain error mapping.
+3. Implement customer and submission persistence/validation.
+4. Implement deterministic quote generation, terms, comparison, and selection.
+5. Implement transactional policy binding and FNOL registration.
+6. Wire routes, static SPA, health endpoint, and OpenAPI.
+7. Add contract, negative, integrity, and full lifecycle tests.
+8. Build Docker image and validate writable SQLite volume and trusted-network limitation.
+
+## 7. Key risks and explicit assumptions
+- No auth/RBAC is intentional; deploy only on a trusted network and do not treat this as production-secure.
+- Product, status, rating, retention, and jurisdiction rules are MVP assumptions pending TSD/BRD open questions. They are centralized in service constants for replacement.
+- SQLite is single-instance and low-concurrency; migrate repositories to PostgreSQL for scale.
+- No carrier, payment, document, notification, or claims-system integration is included.
+
+## 8. Dependency diagram
 ```mermaid
-graph TD
-    Browser[Browser UI] --> Routes[Flask API Routes]
-    Routes --> QuoteService[Quote and Rating Services]
-    Routes --> PolicyService[Policy Service]
-    Routes --> ClaimService[Claim Service]
-    QuoteService --> Repositories[SQLAlchemy Repositories]
-    PolicyService --> Repositories
-    ClaimService --> Repositories
-    Repositories --> SQLite[(SQLite Database)]
+flowchart TD
+    Browser[SPA HTML JavaScript]
+    API[FastAPI API routes]
+    Services[Domain services and validation]
+    Repos[SQLite repositories]
+    DB[(SQLite database)]
+    Browser -->|HTTP JSON| API
+    API --> Services
+    Services --> Repos
+    Repos --> DB
+    Services --> Models[Typed domain schemas]
 ```
 
-The Mermaid renderer was unavailable in this environment; the diagram uses standard `graph TD` syntax and matches the TSD dependency direction.
-
-## 5. Build order and milestones
-
-1. **Foundation** — configuration, SQLAlchemy session lifecycle, models, constraints, and factory.
-2. **Rating/quotes** — centralize rates and eligibility; add pure rating tests and quote endpoint.
-3. **Policy binding** — validate strict date ordering, enforce one policy per quote, add retrieval endpoint.
-4. **FNOL/status** — validate policy status, inclusive loss coverage, report date, description, and claim persistence.
-5. **UI and operational shell** — connect forms to REST endpoints; add health/readiness and safe local defaults.
-6. **Verification** — run unit/API tests, verify no invalid writes, initialize an empty database, and review error contracts.
-
-## 6. Risks and open questions
-
-- Demonstration rates and minimum age are assumptions; obtain business approval before production.
-- SQLite is single-process/local scope; migrate to PostgreSQL before horizontal scaling or public deployment.
-- Authentication, authorization, privacy, backups, TLS, and regulatory controls are intentionally outside this local scaffold and are release gates for internet exposure.
-- Duplicate FNOL idempotency, quote expiration, and claim status transitions require later product decisions.
-
-## 7. Definition of scaffold completion
-
-The scaffold is complete when a clean checkout can initialize SQLite, start Flask on loopback, expose quote/bind/FNOL/status flows, and run the five mandatory rule tests without external services. Business logic is represented by implementation-ready contracts and TODOs rather than production-complete underwriting or claims logic.
+## 9. Definition of scaffold completion
+Every file in the target tree is saved, importable or valid for its packaging format, and contains typed signatures, docstrings, and TODO markers where production business logic remains. Tests are intentionally executable skeletons rather than a claim of complete business-logic coverage.
