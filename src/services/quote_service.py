@@ -1,18 +1,26 @@
 """
-services/quote_service.py
-Business logic stub for quote rating and eligibility.
+Quote business logic: eligibility, rating, validation.
 """
-from typing import Dict, Any
+from sqlalchemy.orm import Session
+from schemas import QuoteCreate
+from models import Quote
+import datetime
 
-# TODO: Implement quote rating and eligibility logic per business rules
+# TODO: Implement all business rules per TSD
 
-def create_quote(data: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Create a new quote, apply rating and eligibility rules.
-    Args:
-        data: Dict with customer, type, requested_coverage
-    Returns:
-        Dict with quote_id, rated_premium, status, message
-    """
-    # TODO: Implement business logic
-    pass
+INELIGIBLE_STATES = {"AK", "HI", "PR"}
+MIN_COVERAGE = 5000
+MAX_COVERAGE = 1_000_000
+VALID_TERMS = {1, 2, 3}
+BASE_RATE = 0.01  # Example base rate
+RISK_FACTOR = 1.2 # Example risk factor
+
+
+def create_quote(db: Session, quote_in: QuoteCreate) -> Quote:
+    """Validate and rate a quote, enforcing all business rules."""
+    # TODO: Implement business rule logic
+    raise NotImplementedError
+
+def get_quote_by_id(db: Session, quote_id: int) -> Quote:
+    """Retrieve a quote by ID."""
+    return db.query(Quote).filter(Quote.id == quote_id).first()
