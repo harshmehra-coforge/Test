@@ -1,46 +1,62 @@
 """
-schemas.py
-Pydantic schemas for API request/response validation.
+Pydantic schemas for Quote, Policy, Coverage, Claim APIs.
 """
-from pydantic import BaseModel, Field, EmailStr
-from typing import Optional
-from datetime import date
+from pydantic import BaseModel, Field
+from typing import Optional, List
+from datetime import datetime
 
-class CustomerSchema(BaseModel):
-    id: str
-    name: str
-    address: str
-    email: EmailStr
+class QuoteCreate(BaseModel):
+    applicant_name: str
+    state: str
+    coverage_amount: float
+    term_years: int
 
-class QuoteRequest(BaseModel):
-    customer: CustomerSchema
+class QuoteOut(BaseModel):
+    id: int
+    applicant_name: str
+    state: str
+    coverage_amount: float
+    term_years: int
+    rate: float
+    status: str
+    created_at: datetime
+    class Config:
+        orm_mode = True
+
+class PolicyCreate(BaseModel):
+    quote_id: int
+
+class PolicyOut(BaseModel):
+    id: int
+    quote_id: int
+    policy_number: str
+    status: str
+    issued_at: datetime
+    cancelled_at: Optional[datetime]
+    class Config:
+        orm_mode = True
+
+class CoverageOut(BaseModel):
+    id: int
+    policy_id: int
     type: str
-    requested_coverage: float
+    amount: float
+    deductible: Optional[float]
+    is_active: bool
+    class Config:
+        orm_mode = True
 
-class QuoteResponse(BaseModel):
-    quote_id: str
-    rated_premium: float
+class ClaimCreate(BaseModel):
+    policy_id: int
+    loss_type: str
+    description: Optional[str]
+
+class ClaimOut(BaseModel):
+    id: int
+    policy_id: int
+    loss_type: str
+    description: Optional[str]
+    submitted_at: datetime
     status: str
-    message: str
-
-class PolicyRequest(BaseModel):
-    quote_id: str
-
-class PolicyResponse(BaseModel):
-    policy_id: str
-    status: str
-    message: str
-
-class ClaimRequest(BaseModel):
-    policy_id: str
-    description: str
-    amount_claimed: float
-    date_of_loss: date
-
-class ClaimResponse(BaseModel):
-    claim_id: str
-    status: str
-    message: str
-
-class ErrorResponse(BaseModel):
-    error: str
+    class Config:
+        orm_mode = True
