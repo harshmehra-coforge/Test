@@ -1,8 +1,10 @@
-FROM python:3.12-slim
-WORKDIR /app
+FROM python:3.11-slim
+WORKDIR /opt/portal
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
-ENV DATABASE_URL=sqlite:///insurance.db HOST=0.0.0.0 PORT=5000 FLASK_DEBUG=false
-EXPOSE 5000
-CMD ["python", "run.py"]
+COPY app ./app
+RUN mkdir -p /data
+ENV DATABASE_PATH=/data/portal.db
+EXPOSE 8000
+VOLUME ["/data"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
