@@ -1,45 +1,54 @@
 # Scaffold Index
 
-The generated project has **27 files** under `scaffold/`. The build plan, stack and milestones are in `PLAN.md`; this index lists every scaffolded file.
+The generated project has **35 files** under `scaffold/`. The build plan, stack and milestones are in `PLAN.md`; this index lists every scaffolded file.
 
 ## Folder tree
 
 ```text
 scaffold/
-  .github/
-    workflows/
-      ci.yml
   app/
     api/
+      routes/
+        __init__.py
+        claims.py
+        customers.py
+        policies.py
+        quotes.py
+        submissions.py
       __init__.py
-      routes.py
+      dependencies.py
+    core/
+      __init__.py
+      config.py
+      database.py
+      errors.py
+    db/
+      schema.sql
+    models/
+      __init__.py
+      schemas.py
+    repositories/
+      __init__.py
+      sqlite.py
     services/
       __init__.py
-      claim.py
-      policy.py
-      rating.py
-    web/
-      static/
-        app.js
-        styles.css
-      templates/
-        index.html
-      __init__.py
-      routes.py
+      workflows.py
+    static/
+      app.js
+      index.html
     __init__.py
-    config.py
-    db.py
-    errors.py
-    models.py
-    repositories.py
+    main.py
   tests/
     conftest.py
-    test_api.py
-    test_claim_validation.py
-    test_rating.py
+    test_claims.py
+    test_customers.py
+    test_lifecycle.py
+    test_policies.py
+    test_quotes.py
+    test_submissions.py
+  .dockerignore
   .env.example
   Dockerfile
   pyproject.toml
   requirements.txt
-  run.py
 ```
