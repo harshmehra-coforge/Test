@@ -1,18 +1,16 @@
 """
-services/claim_service.py
-Business logic stub for FNOL claim validation and registration.
+Claim (FNOL) business logic: submission, validation.
 """
-from typing import Dict, Any
+from sqlalchemy.orm import Session
+from schemas import ClaimCreate
+from models import Claim
+import datetime
 
-# TODO: Implement FNOL claim validation logic per business rules
+def submit_claim(db: Session, claim_in: ClaimCreate) -> Claim:
+    """Submit a claim, enforcing all business rules."""
+    # TODO: Implement business rule logic
+    raise NotImplementedError
 
-def submit_claim(data: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Submit a new FNOL claim, apply validation rules.
-    Args:
-        data: Dict with policy_id, description, amount_claimed, date_of_loss
-    Returns:
-        Dict with claim_id, status, message
-    """
-    # TODO: Implement business logic
-    pass
+def get_claim_by_id(db: Session, claim_id: int) -> Claim:
+    """Retrieve a claim by ID."""
+    return db.query(Claim).filter(Claim.id == claim_id).first()
