@@ -1,19 +1,46 @@
-<!--
-templates/index.html
-Single-page HTML/JS frontend for P&C Insurance app.
--->
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>P&C Insurance App</title>
-    <script src="/static/main.js" defer></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/water.css@2/out/water.css">
+    <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-    <h1>Property & Casualty Insurance Portal</h1>
+    <h1>P&C Insurance Web App</h1>
     <div id="app">
-        <!-- TODO: SPA content rendered by main.js -->
+        <!-- Quote Form -->
+        <section>
+            <h2>Get a Quote</h2>
+            <form id="quote-form">
+                <input type="text" id="applicant_name" placeholder="Applicant Name" required>
+                <input type="text" id="state" placeholder="State (e.g. CA)" required>
+                <input type="number" id="coverage_amount" placeholder="Coverage Amount" required>
+                <input type="number" id="term_years" placeholder="Term (years)" required>
+                <button type="submit">Get Quote</button>
+            </form>
+            <div id="quote-result"></div>
+        </section>
+        <!-- Policy Form -->
+        <section>
+            <h2>Issue Policy</h2>
+            <form id="policy-form">
+                <input type="number" id="quote_id" placeholder="Quote ID" required>
+                <button type="submit">Issue Policy</button>
+            </form>
+            <div id="policy-result"></div>
+        </section>
+        <!-- FNOL Claim Form -->
+        <section>
+            <h2>Submit Claim (FNOL)</h2>
+            <form id="claim-form">
+                <input type="number" id="policy_id" placeholder="Policy ID" required>
+                <input type="text" id="loss_type" placeholder="Loss Type" required>
+                <input type="text" id="description" placeholder="Description">
+                <button type="submit">Submit Claim</button>
+            </form>
+            <div id="claim-result"></div>
+        </section>
     </div>
+    <script src="/static/main.js"></script>
 </body>
 </html>
