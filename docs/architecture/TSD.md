@@ -1,272 +1,279 @@
-# Technical System Design (TSD): Property & Casualty Insurance Broker Portal
+# Commercial Fleet Insurance Web Application: Technical Specification Document (TSD)
 
 ## 1. Introduction
 
-This Technical System Design (TSD) defines the end-to-end architecture for the Property & Casualty Insurance Broker Portal, fully traceable to the upstream Business Requirements Document (BRD, v1.0, 2026-12-01) and the user’s explicit SDLC deliverables list. This TSD covers system scope, technical and architectural design, data model, database schema, API contracts, and non-functional requirements, ensuring consistency across requirements, design, implementation, testing, and deployment.
+This Technical Specification Document describes the end-to-end solution architecture and implementation design for a Commercial Fleet Insurance web application. The project aligns with the business requirements from the BA-dynamic-agent’s BRD and is explicitly scoped to:
 
-**Business Goal:** Deliver a single-page browser-accessible application enabling brokers to manage customers, intake submissions, generate and compare quotes, bind and inquire on policies, and register FNOL (first notice of loss) claims, without authentication or external integrations, using FastAPI and SQLite.
+- Python 3.11+
+- FastAPI backend
+- SQLite for persistence
+- Single-page HTML/JavaScript frontend
+- No authentication, no external dependencies
 
-**Traceability:** Every major system component and data relationship in this TSD directly references BRD requirements and supports mutual consistency across all SDLC artifacts (PRD/BRD → design → implementation/testing → deployment). All design choices are justified, and traceability matrices are supplied.
-
-
-## 2. Design Scope and Mode
-
-- **Scope:** Full end-to-end design addressing all business features enumerated in the BRD (customer management, submission intake, quote generation/comparison, policy binding/inquiry, FNOL registration).
-- **Tech Stack:** Python 3.11+, FastAPI (async), SQLite, SPA HTML/JavaScript frontend. No authentication, no external service integrations.
-- **Deployment:** Single Docker container suitable for local/POC use or internally controlled environments.
-- **Design Mode:** 7+ components → **STANDARD mode** (comprehensive coverage of architecture, data, DDL/API, NFRs, traceability, and extensibility).
-
-
-## 3. Design Objectives and Constraints
-
-**Objectives:**
-- Achieve complete coverage of business use cases and process flows from customer creation through claim registration (see BR-1.1.1 to BR-7.2.2).
-- Ensure that all data is persistently stored, traceable, and relationships are reconstructable across the record lifecycle (cf. OBJ-06, NFR-DATA-01).
-- Expose clean, testable APIs to enable automation and regression testing at each workflow stage.
-- Encapsulate business rules and validation logic within the application tier (since no integrations exist with carriers, payment, or identity management).
-- Facilitate future extensibility (auth, product catalog, rating, audit, etc.) by separating layers and documenting open points.
-
-**Constraints:**
-- Auth and all external integrations are explicitly forbidden (enforced in scoping, security, and NFR design).
-- SQLite is the persistent datastore (single-instance usage, pragmatic referential integrity, see ASM-04 in BRD).
-- Single-process deployment (no microservices; all layers per container; in-memory SPA frontend limited to simple HTML/JS).
-- Business field lists, validation, and status vocabularies are bound to the best-known BRD structure (pending resolution of BRD open questions).
-
-**Coverage and Traceability:**
-- All system entities, workflow steps, NFRs, APIs, and data models are directly traceable to the sources cited in BRD Section 16 (Requirements Traceability) and embedded in section cross-references throughout this TSD.
+Supported business capabilities include Fleet Quote Management, Policy Administration, Vehicle & Driver Underwriting, and Loss Reporting, incorporating real-world commercial fleet insurance rules for eligibility, risk, rating, underwriting, and basic claims/FNOL handling.
 
 ---
 
-## 4. Solution Architecture
+## 2. Solution Overview
 
-### 4.1 Component Overview
+### 2.1 Goals
 
-#### Key Components:
-- **Frontend (SPA HTML/JS):** Customer, submission, quote, policy, claim UIs; invokes FastAPI over HTTP; in-memory session only.
-- **API Layer (FastAPI):** Stateless web server for RESTful operations, validation, orchestration, and all business logic.
-- **Persistence (SQLite):** Single DB file, normalized to enforce referential integrity and support transactional workflow; one DB per container instance.
-- **Data Models:** Entities for Customer, Submission, Quote, Policy, Claim, CoverageTerm, and associated enums/status.
-- **Validation/Business Logic Module:** Central policy/rules engine within service layer.
-- **Testing Layer (Pytest-based):** API-level and integration tests.
-- **Deployment Scaffold:** Dockerfile for containerized, repeatable deployment; environment variables for config.
-- **No auth/external integration modules (by project constraint).**
+Design and document a system that delivers all business capabilities required for commercial fleet quoting, underwriting, policy lifecycle management, and first notice of loss (FNOL)/claim registration, optimized for a minimal, self-contained stack.
 
-### 4.2 Architecture Diagram
+### 2.2 Architecture Principles
 
-System composition as a single-container web application with stateless HTTP frontend, synchronous API backend, local SQLite file persistence:
+- **Modular, Clean Separation:** Distinct modules for quoting, underwriting, policy administration, and loss reporting.
+- **Stateless HTTP API:** FastAPI serves as a lightweight, standards-compliant API boundary between frontend and backend.
+- **Strict Data Validation:** All insurance workflow logic/validation enforced on the backend; error reporting and state transitions surfaced to UI.
+- **SQLite as Sole Persistence:** Data normalization through careful schema design; foreign keys enforce referential integrity; all business state stored in SQLite.
+- **No Authentication:** All endpoints directly accessible; application is for demo/development or tightly controlled internal environments only.
+- **SPA Frontend:** All user flows via a single-page HTML/JavaScript application consuming backend API (OpenAPI 3.0+).
+- **No External Integrations:** All rules, rating factors, and processes operate with local, static, or in-app configurable logic.
 
-#### System Architecture Diagram
+### 2.3 Main Capabilities
+
+- Fleet quote intake, eligibility and premium calculation
+- Vehicle/driver risk assessment and underwriting
+- Policy issuance, policy versioning, and endorsement handling
+- Loss reporting (FNOL) and claim registration with coverage checks
+
+---
+
+## 3. Technology Stack & Rationale
+
+| Layer        | Technology                                     | Rationale                                                                          |
+|--------------|------------------------------------------------|------------------------------------------------------------------------------------|
+| Backend      | Python 3.11+, FastAPI                          | Modern async Python API, OpenAPI first, supports JSON and input validation          |
+| Persistence  | SQLite 3                                       | Lightweight, serverless, ACID-compliant, ideal for demo/single-user/small volume    |
+| Frontend     | HTML/JavaScript SPA (vanilla or modern stack)  | Rich interactivity, connects to backend via async REST calls                        |
+| Schema/ORM   | Pydantic (models), SQLAlchemy or direct SQL    | Pydantic for data validation, SQLAlchemy if object mapping desired                  |
+| Infrastructure | Local host/run-anywhere                      | No dependencies beyond Python 3.11+, browser, SQLite binary                        |
+| APIs         | OpenAPI 3.0+ (auto-generated by FastAPI)       | Enables live docs/testing, supports strong frontend-backend contract                |
+
+**Justification:**
+- FastAPI provides built-in data validation, async handling—well-suited for robust business rule enforcement.
+- SQLite offers zero ops, repeatable, single-file DB suitable for demo/PoC, but with clear concurrency limitations.
+- No authentication is only justified due to user constraints; recommend strong deployment isolation.
+
+---
+
+## 4. Capabilities, Functionality Mapping, and Module Dependencies
+
+Business capabilities are implemented as distinct API modules/resources. Dependencies between modules are noted below:
+
+| Capability         | Main Entities                    | Key Functions                                                          | Depends On                       |
+|--------------------|----------------------------------|-----------------------------------------------------------------------|----------------------------------|
+| Fleet Quotes       | Quote, Fleet, Vehicle, Driver    | Create/edit quotes, validate input, eligibility, calculate premiums   | Underwriting (for risk scoring), Policy Admin (for issuance) |
+| Vehicle/Driver UW  | Vehicle, Driver, Assessment      | Vehicle/driver risk scoring, referral, validation findings            | Quotes (for context/data)        |
+| Policy Admin       | Policy, Coverage, Endorsement    | Policy issuance, endorsement (change/track), coverage validation      | Quotes (must be accepted), Underwriting (assessment data)    |
+| Loss Reporting     | FNOL, Claim                      | Loss report intake, coverage check, claim registration                | Policy Admin (active policies), Quotes (for reference data)  |
+
+**Inter-module dependencies:**
+- The Quotes module is the entry point. It depends on Underwriting for vehicle/driver risk calculations.
+- Policy Admin cannot issue a policy without a valid, accepted Quote, and requires completed Underwriting assessments.
+- Endorsements in Policy Admin may trigger recalculations in Quotes/Underwriting.
+- Loss Reporting requires access to active Policy records and their linked Quotes/fleet/coverages for coverage/claim validation.
+- Common/Shared modules (reference data, error handling, state logic) are used by all modules.
+- Persistence is foundational for all modules and enforces referential integrity across them.
+
+---
+
+## 5. Component Diagram & System Architecture
 
 ```mermaid
 flowchart TD
-    subgraph browser["Browser (SPA HTML/JavaScript)"]
-      spa["SPA UI: Customers, Submissions, Quotes, Policies, Claims"]
+    subgraph browser["SPA Frontend (HTML/JS)"]
+      webui["UI: Dashboard, Quote, Policy, FNOL, Lists"]
+      webui -->|"HTTPS/JSON"|api
     end
-    subgraph app["FastAPI Application (Back End)"]
-      api["API Layer (FastAPI REST Endpoints)"]
-      logic["Business Logic & Validation"]
-      models["Data Models"]
+    subgraph backend["FastAPI Backend (Python 3.11+)"]
+      api["FastAPI REST API"]
+      api -->|"calls"|svc_quotes["Quotes Service"]
+      api -->|"calls"|svc_uw["Underwriting Service"]
+      api -->|"calls"|svc_policy["Policy Admin Service"]
+      api -->|"calls"|svc_fnol["Loss/FNOL Service"]
+      svc_quotes --> svc_uw
+      svc_uw --> svc_quotes
+      svc_policy --> svc_quotes
+      svc_policy --> svc_uw
+      svc_fnol --> svc_policy
+      svc_fnol --> svc_quotes
+      svc_quotes --> db
+      svc_uw --> db
+      svc_policy --> db
+      svc_fnol --> db
     end
-    subgraph db["Persistence (SQLite File)"]
-      sqlite["SQLite DB \n (Customers, Submissions, Quotes, Policies, Claims, Terms)"]
-    end
-    spa -->|"HTTP/JSON"| api
-    api --> logic
-    logic --> models
-    models <--> sqlite
-    style spa fill:#b4e2fa,stroke:#222,stroke-width:1px
-    style api fill:#e6f3c6,stroke:#222,stroke-width:1px
-    style logic fill:#ffe0b5,stroke:#222,stroke-width:1px
-    style models fill:#dfd5f6,stroke:#222,stroke-width:1px
-    style sqlite fill:#f7f7ff,stroke:#222,stroke-width:1px
+    db[("SQLite Database")]
+    browser --> api
+    db -->|"Direct access"|api
 ```
 
-
-### 4.3 Technology Decisions and Rationale
-
-- **Python 3.11+ (FastAPI):** Modern async stack allows high productivity, clean validation, and OpenAPI spec. Python’s typing improves maintainability.
-- **SQLite:** Simple, embedded, zero-config. Meets project single-instance goals; referential integrity is enforced by design, but not scalable for concurrent high-throughput or multi-tenancy (see NFRs, section 8).
-- **Single-Page App UI (HTML/JS):** Usability, rapid development, and compatibility with non-auth, non-integrated context; no framework (React/Vue) for maximal portability.
-- **No authentication:** Security risk is explicit (see risk section), simplifies stack and demo setup; operational controls outside-app are required for sensitive data. 
-- **No external integrations:** All inputs, outputs, rating, and product catalogs are internal to this application instance.
-
-### 4.4 Layering and Extensibility
-
-- Clear separation of concerns: UI, API, logic, models, and data.
-- Business rules do not leak to UI; validation/rules are centralized in backend.
-- Data relationships defined explicitly; all entities and transitions are traceable to BRD sections and BR-IDs for downstream artifact alignment.
-- Future extensibility called out in section 9 (limitations and enhancement plan).
-
-## 5. Data Model and Entity Relationships
-
-System data model is normalized for clear business mapping and referential integrity, supporting all key records traceable to the BRD (customers, submissions, quotes, policies, claims, coverage terms).
-
-### 5.1 Logical Entity-Relationship Diagram (ERD)
-
-#### Logical ER Diagram
-
-```mermaid
-erDiagram
-  CUSTOMER ||--o{ SUBMISSION : has
-  CUSTOMER ||--o{ POLICY : "insures"
-  CUSTOMER ||--o{ CLAIM : "files"
-  SUBMISSION ||--o{ QUOTE : "generates"
-  SUBMISSION }|--|| CUSTOMER : "for"
-  QUOTE ||--|{ COVERAGETERMS : "includes"
-  QUOTE }|--|| SUBMISSION : "from"
-  POLICY ||--|| CUSTOMER : "bound_for"
-  POLICY ||--|| SUBMISSION : "from"
-  POLICY ||--|| QUOTE : "based_on"
-  POLICY ||--o{ CLAIM : "has"
-  CLAIM }|--|| POLICY : "against"
-  CLAIM }|--|| CUSTOMER : "for"
-  COVERAGETERMS }|--|| QUOTE : "bound_with"
-```
-
-### 5.2 Entity Definitions and Field Rationale
-
-**Customer**  
-- `customer_id` (PK): Unique broker/customer reference  
-- `type`: Individual / Business (open for OQ-01, default = Individual)  
-- `name`, `contact`, `address`, ...: Minimal required per BR-1.1.1, open for OQ-01  
-- `created_at`, `updated_at`, `status`: Audit/version tracking
-
-**Submission**  
-- `submission_id` (PK), `customer_id` (FK)  
-- Product selection, risk info, intended coverages, claims history, status, timestamps (per BR-2.1.1 through BR-2.2.2)
-
-**Quote**  
-- `quote_id` (PK), `submission_id` (FK)  
-- Product, premium, all coverage terms (limits, deductibles, exclusions, endorsements), quote status/tracking, timestamps  
-- Multiple quotes per submission (BR-3.1.3)
-
-**CoverageTerms**  
-- `term_id` (PK), `quote_id` (FK)  
-- Standardized fields for limit, deductible, type, etc. (product/coverage model per BR-3.1.2)  
-- Each quote has one or more coverage terms
-
-**Policy**  
-- `policy_id` (PK), `customer_id` (FK), `submission_id` (FK), `quote_id` (FK)  
-- Bound coverage, premium, effective period, status, timestamps (per BR-5.2.1)
-
-**Claim**  
-- `claim_id` (PK), `policy_id` (FK), `customer_id` (FK)  
-- Incident info, FNOL fields, estimates, claim status, timestamps (cf. BR-7.1.1)
-
-**Refer to Appendix A for complete field lists and OQ traceability.**
-
-## 6. Physical Database Schema (SQLite DDL)
-
-SQLite schema maps directly to the entity model and preserves all referential constraints that SQLite supports locally, suitable for the project’s single-user/single-process limits.
-
-### 6.1 DDL and Design Rationale
-
-- All identifiers use `INTEGER PRIMARY KEY` (AutoIncrement, see SQLite docs).
-- Foreign keys with `ON DELETE RESTRICT` to enforce referential integrity, matching business rules (no record deletion if referenced).
-- Table normalization follows 3NF; denormalization avoided for simplicity/clarity.
-- Timestamps present on every record; `status` enums as TEXT.
-- Required/optional columns match upstream BRD as far as possible; unknowns and Open Questions (OQs) documented for handoff.
-- No user or authentication tables; no multi-tenancy patterns.
-
-**See section 5.2 for detailed field definitions and BR-to-DDL mapping.**
-
-## 7. API Contracts (FastAPI)
-
-Each business feature results in RESTful endpoints grouped by resource, supporting create, read, update, workflow actions, and status queries. All API schemas follow OpenAPI 3.0+, with complete traceability to BRD business requirement IDs.
-
-### 7.1 Endpoint Overview
-
-- /customers
-  - POST /customers   (Create new customer — BR-1.1.1)
-  - GET /customers    (List/search customers — BR-1.1.3)
-  - GET /customers/{customer_id}  (Retrieve customer by ID)
-  - PUT /customers/{customer_id}  (Update customer — BR-1.1.2)
-  - GET /customers/{customer_id}/submissions, /policies, /claims (association lists — BR-1.2.2)
-- /submissions
-  - POST /submissions  (Create, associate with customer — BR-2.1.1)
-  - GET /submissions, /submissions/{id} (query, retrieve)
-  - PUT /submissions/{id} (update in-progress — BR-2.1.2)
-  - POST /submissions/{id}/generate-quotes (workflow trigger — BR-3.1.1)
-  - GET /submissions/{id}/quotes (list associated quotes)
-- /quotes
-  - GET /quotes/{id} (quote details)
-  - GET /quotes?submission_id= (list all for submission)
-  - POST /quotes/compare (comparison, BR-4.1.1)
-  - POST /quotes/{id}/select (mark quote for intended binding, BR-4.2.1)
-- /policies
-  - POST /policies (bind quote into policy — BR-5.1.1, BR-5.1.3)
-  - GET /policies, /policies/{id} (policy inquiry — BR-6.1.1/6.1.2)
-- /claims
-  - POST /claims (register FNOL — BR-7.1.1)
-  - GET /claims, /claims/{id} (inquiry)
-
-### 7.2 Request/Response Patterns
-
-- All POST/PUT endpoints require well-formed JSON request bodies; validation errors include reason and mapped BR ID when appropriate.
-- All endpoints return 2xx (success), 4xx (error), 5xx (unexpected error); domain errors are JSON with `error`, `details`, and `br_ref` fields for traceability.
-- List endpoints are paginated where necessary (limit/offset params).
-- See Appendix B for sample OpenAPI schema snippets for every resource.
-
-## 8. Non-Functional Requirements (NFRs)
-
-### 8.1 Performance
-- **Functional:** All customer, submission, quote, binding, and FNOL registration operations must return completion response in <500ms p95 for up to 10 concurrent users (see NFR-PERF-01; actual response/capacity targets are unconfirmed).
-- **Rationale:** Single-user/small-broker use justified by SQLite; concurrency scaling depends on transition to a server DB.
-
-### 8.2 Availability
-- **Baseline:** Portal designed for single-instance reliability; no explicit failover, HA, or backup unless environment provides it (see NFR-AVAIL-01 and OQ-16).
-
-### 8.3 Auditability & Data Integrity
-- **Audit:** Each record carries creation/update timestamps and status; no actor audit due to lack of authentication (see NFR-AUD-01).
-- **Data Integrity:** Strong referential integrity in schema and application logic; no partial policy or claim records.
-- **Rationale:** Impossible to enforce actor-based controls in project context; operational review and out-of-app controls recommended if sensitive data exists.
-
-### 8.4 Security
-- **Explicit limitation:** No authentication, authorization, or encryption enforced by the app (see NFR-SEC-01 and risk mitigation).
-- **Operational Security:** Deployment restricted to trusted environments; operational firewalling/segregation is necessary.
-
-### 8.5 Usability
-- **SPAs design:** Step-by-step process flows, validation feedback, clear error reporting; browser compatibility minimum: Chrome 110+, Firefox 112+ (further detail in OQ-17).
-
-### 8.6 Extensibility and Limitations
-- **Ready for:** Out-of-the-box auth module integration, modest product/rating logic expansion, migration to external database for scale.
-- **Limitations:** No multi-user concurrency, no granular access control, no external integrations, no headless/batch support, per TSD section constraints.
-
-**All NFRs numerically mapped to BRD NFR-IDs.**
-
-## 9. Traceability, Limitations, and Future Enhancements
-
-### 9.1 Traceability Matrix (SDLC Coverage)
-
-| TSD Section | BRD Section(s) | Artifact(s) | Notes |
-|---|---|---|---|
-| Data Model/Entities | 7.1, 7.2, 8.1, 16 | SQLite DDL, ERD | Every entity/table and relationship covered |
-| API Contracts | 6.1–6.7, 8.2, 16 | OpenAPI, Py test suite | Endpoint list maps 1:1 to BRD BR-IDs |
-| NFRs | 11, 12, 14 | TSD NFRs, deployment config | All NFRs covered (quantified if possible) |
-| Diagrams | 8, 7.1 | Mermaid diagrams | All diagrams in SDLC traceable to business flows |
-| DDL | 7, 14 | SQLite schema | All referential/data assumptions named |
-
-### 9.2 Architectural Limitations
-- No authentication, authorization, or encryption in app stack
-- Single container/process; no horizontal scale, no HA, single-write
-- SQLite not suitable for concurrent multi-user or high volume use
-- All business rules/validations are static—no dynamic product catalogs or rule engines
-- Policy and claim lifecycle status limited by BRD OQs (see BRD Section 15)
-
-### 9.3 Future Enhancements and Open Questions
-- Field dictionary, code list, and status vocabularies extendable via configuration or migration to product metadata DB
-- Add authentication and RBAC in both API and UI
-- Move to PostgreSQL / scalable RDBMS for concurrency and operations
-- Integrate with product catalogs, external rating/underwriting APIs, e-sign/policy doc services, claims handling solutions
-- Add modular notification/alerting, external reporting, workflow integration
-- Compliance: resolve OQ-19 (jurisdictional/legal), retention, privacy, and disaster recovery through extensible data layer
-
-### 9.4 Handoff for Downstream SDLC Steps
-This architecture is fully aligned for traceable implementation, testing, deployment, and operations artifact generation by follow-on workflow agents. All open design items are contextually flagged for downstream owner resolution.
+**Diagram dependency key:**
+- Quotes ⇆ Underwriting (calls for risk scoring and eligibility)
+- Policy Admin → Quotes (requires accepted quotes), Policy Admin → Underwriting (uses risk assessments for validation)
+- Loss/FNOL → Policy Admin (checks active policy), Loss/FNOL → Quotes (may reference original quote data)
+- All modules persist to SQLite, which enforces integrity.
 
 ---
 
-**Appendices:**
-- Appendix A: Field dictionary (entity/field definition by BRD requirement reference)
-- Appendix B: Example OpenAPI schemas & endpoint details
-- Appendix C: SQLite DDL (annotated)
+## 6. Module Breakdown
+
+- **Quotes Module:** Handles all quote creation/editing, validation, eligibility, and premium calculation. Depends on Underwriting for vehicle/driver risk analysis; feeds Policy Admin for policy issuance.
+- **Underwriting Module:** Vehicle and driver intake, risk class/scoring, rule application, referral. Supplies risk assessments to Quotes and Policy Admin modules.
+- **Policy Administration Module:** Policy issuance from accepted quote, coverage validation, endorsements, policy versioning. Requires results from Quotes and Underwriting. Policy endorsement may trigger revalidation/calculation in dependent modules.
+- **Loss/FNOL/Claims Module:** FNOL intake, coverage check, claim record creation, and duplicate prevention. Depends on Policy Admin (active policies) and related Quotes data for claim validation/registration.
+- **Common/Shared:** Reference data (factor tables if any), error handling, state machine logic. Utilized by all other modules.
+- **Persistence:** Abstracts SQLite data access; leverages foreign keys and constraints for referential integrity.
+
+---
+
+## 7. API High-Level Specification
+
+- **Quotes**
+  - `POST /quotes/` — Create fleet quote (includes fleet, vehicles, drivers, requested coverages)
+  - `GET /quotes/{id}` — Retrieve quote + eligibility/premium result
+  - `POST /quotes/{id}/calculate` — Run eligibility & premium calculation
+  - `POST /quotes/{id}/decision` — Accept/decline/refer quote
+- **Vehicles & Drivers**
+  - `PUT /quotes/{id}/vehicles` / `drivers` — Update/list vehicles/drivers for quote
+- **Policy Administration**
+  - `POST /policies/` — Issue policy from accepted quote
+  - `GET /policies/{id}` — Retrieve policy, coverages, versions
+  - `POST /policies/{id}/endorsements` — Submit and validate endorsement
+- **Loss/FNOL/Claims**
+  - `POST /fnol/` — Report commercial loss (FNOL)
+  - `POST /fnol/{id}/register` — Register claim after coverage check
+  - `GET /claims/{id}` — Retrieve registered claim, status, registration outcome
+
+---
+
+## 8. Data Model/Schemas & SQLite Schema Design
+
+### 8.1 Main Entities
+
+- **Insured** (id, name, contact)
+- **Fleet** (id, insured_id, usage, operating_radius, ...)
+- **Vehicle** (id, fleet_id, vin, type, use, classification, ...)
+- **Driver** (id, fleet_id, name, age, accidents, risk_score, ...)
+- **Quote** (id, fleet_id, requested_dates, status, created_at, ...)
+- **QuoteFactorSet** (id, quote_id, factors, premium, calc_status, ...)
+- **Policy** (id, quote_id, insured_id, fleet_id, period, premium, status, ...)
+- **Coverage** (id, policy_id, type, limit, ...)
+- **Endorsement** (id, policy_id, change, effective_date, pre/post-premium, ...)
+- **FNOL/LossReport** (id, policy_id, loss_date, location, reporter, ...)
+- **Claim** (id, fnol_id, policy_id, reg_status, reg_ts, ...)
+- **ValidationFinding, Assessment, Version, etc.** as supporting tables
+
+**Rationale:**  
+- Every entity tracks identity, creation/update time, status, and referential keys as per BU-5.1 and NFR-DATA-01.
+- Use normalized structure to avoid data inconsistency, enable traceability and state history as required by auditability/business rules.
+
+**Data flow & dependency rationale:**
+- Quotes, Underwriting, and Policy Admin are tightly linked—policy cannot exist without an accepted, rated quote; endorsements in Policy Admin may affect quote/underwriting data.
+- Loss Reporting depends on correct and accessible Policy and Quote data to register claims accurately. SQLite DB constraints ensure data integrity across these workflows.
+
+---
+
+## 9. Key Business Rule Enforcement / Core Logic
+
+- Fleet and quote eligibility, vehicle/driver risk checks, premium calculation, policy/endorsement validation, and claim/FNOL checks each encapsulated in service-layer logic.
+- Frontend never bypasses or fakes backend rule enforcement.
+- Quote/Policy/FNOL/Claim states tracked—no shorthands, every transition saved.
+- All user-relevant errors and validation messages returned in machine- and human-readable form (OpenAPI error docs).
+
+---
+
+## 10. Non-Functional Requirements
+
+| NFR                        | Value                                                         |
+|----------------------------|---------------------------------------------------------------|
+| Performance                | All main workflows < 1 second median, < 3 seconds p95         |
+| Availability               | 98%+ (demo/project context; no HA/redundancy due to SQLite)   |
+| Compatibility              | Python 3.11+, major modern browsers with JS (Chrome, Edge)    |
+| Data Integrity             | 100% referential integrity at DB, state transitions enforced  |
+| Usability                  | Clear decision/validation feedback, SPA navigation, erroring  |
+| Security                   | No auth, must NOT be Internet-exposed; local/dev only         |
+| Auditability               | All state-changing events logged in DB with audit log columns |
+| Concurrency                | Limited—single-user/low concurrency (due to SQLite)           |
+| Recovery                   | Relies on SQLite backup/sync; no built-in disaster recovery   |
+
+---
+
+## 11. Rationale, Alternatives & Trade-offs
+
+- **SQLite vs. RDBMS:** Chosen for zero-ops/embedded simplicity; *not* suitable for high concurrency, multi-user, or scale-out. For production/HA, use PostgreSQL.
+- **No Authentication:** This is not secure for production or multi-user environments. All endpoints are world-accessible (user-imposed constraint).
+- **All Business Rules in Backend:** Ensures no bypass or logic drift between client and server; sacrifices some UI flexibility but ensures single source of truth.
+- **SPA vs. Server Templates:** SPA chosen for modern UI, allows stateless backend and easy separation; traditional server-side HTML would simplify stack but limit frontend richness.
+- **No External Data:** Means there is no real VIN/driver/crash verification—suitable only for demo or self-contained workflows.
+- **Minimal API Set:** API endpoints are intentionally limited to match exact business processes, not general CRUD.
+
+**Trade-off note for module dependencies:**
+- The explicit module dependencies ensure robustness for insurance workflows but couple the modules more tightly, which reduces cross-capability reuse without adaptation. Changes to validation or data shape in an upstream module (e.g., Quotes/Underwriting) must be coordinated in downstream modules (e.g., Policy Admin, Loss/FNOL).
+
+---
+
+## 12. Open Gaps & Implementation Guidance
+
+- **Rating/Factor Configuration:** Rules for vehicle/driver classes, premium factors, limits are statically coded or loaded from app-level config; in production, these would be administrated via secure interface or table.
+- **Retention/Backup:** SQLite DBs must be snapshotted/copied for backup; retention, export, privacy policies not implemented.
+- **Concurrency:** Limited transaction support; design avoids long-lived locks, but only supports one user; migration to Postgres/MySQL would be trivial for more advanced use.
+- **UI Details:** JSON schemas for API requests/examples should be reviewed by frontend developers.
+- **Module integration best practice:** When implementing business flows, use service interfaces with clear validation error propagation and always validate module preconditions according to their dependencies (e.g., Policy Admin checks presence and validity of Underwriting decisions before issuance).
+
+---
+
+## 13. Appendices
+
+### 13.1 Example JSON (Quote Creation)
+
+```json
+{
+  "fleet": {
+    "name": "ACME Trucking",
+    "operating_radius": "250",
+    "usage": "Long Haul"
+  },
+  "vehicles": [
+    {"vin": "VIN123", "type": "Tractor", "use": "Haulage"}
+  ],
+  "drivers": [
+    {"name": "Jane Doe", "age": 42, "accidents": 0}
+  ],
+  "coverages": [
+    {"type": "Bodily Injury", "limit": 100000}
+  ],
+  "requested_dates": {
+    "start": "2027-01-01", "end": "2028-01-01"
+  }
+}
+```
+
+### 13.2 Error Response Example
+
+```json
+{
+  "detail": [
+    {"loc": ["fleet", "operating_radius"], "msg": "Radius must be between 1 and 500 miles"},
+    {"loc": ["vehicles", 0, "type"], "msg": "Vehicle type 'Scooter' not allowed"}
+  ]
+}
+```
+
+### 13.3 State Transition (Quote Lifecycle Reference)
+
+| State         | Meaning                                        |
+|---------------|------------------------------------------------|
+| Draft         | Intake started, incomplete                     |
+| Submitted     | All fields present, awaiting eligibility check |
+| Eligible      | Fleet, vehicle, driver passed base rules       |
+| Calculated    | Premium calculated, awaiting decision          |
+| Referred      | Manual/edge-case review                        |
+| Accepted      | Underwriter accepted, can issue policy         |
+| Declined      | Ineligible, not proceeding                     |
+
+---
+
+## End of Document
+
+This Technical System Design (TSD) fully defines the solution for the Commercial Fleet Insurance web application, matching the BA-dynamic-agent’s requirements, the user’s technology stack, and insurance business rules. All sections are sufficient for direct implementation by experienced FastAPI, SQLite, and SPA developers.
