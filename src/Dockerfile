@@ -1,7 +1,10 @@
-# Minimal Dockerfile for P&C Insurance App
+# Dockerfile for Commercial Fleet Insurance App
 FROM python:3.11-slim
 WORKDIR /app
-COPY . .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/ ./backend/
+COPY frontend/ ./frontend/
+COPY .env.example ./
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt
 EXPOSE 8000
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "backend/main.py"]
