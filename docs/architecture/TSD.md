@@ -1,452 +1,410 @@
-# Technical Specification Document
-## Auto Insurance Quote & FNOL Claim Application
+# Technical System Design (TSD)
 
-**Version:** 1.0  
-**Date:** 2026-11-25  
-**Status:** Initial technical design  
-**Owner:** Architecture
+**Project:** Commercial Fleet Insurance Web Application  
+**Architect Agent Step:** System Architecture & Technical Specification  
+**Date:** 2026-12-03
 
-## 1. Document Approach
+---
 
-### 1.1 Project profile
+## 1. Solution Architecture Overview
 
-- **Archetype:** self-contained transactional web application with a synchronous REST API and browser UI.
-- **Primary capabilities:** indicative premium quotation, policy binding, FNOL claim intake, and claim-status retrieval.
-- **Persistence:** local relational persistence for quotes, policies, and claims.
-- **Integrations:** none in the initial release; no payment, identity, vehicle, carrier, notification, or fraud integrations.
-- **Risk profile:** educational/local demonstration only until authentication, privacy, regulatory, backup, and operational controls are added.
+This document specifies the technical design for the Commercial Fleet Insurance Web Application as described in the BRD and user request. The solution implements all functional and non-functional business requirements for quoting, policy administration, underwriting, premium calculation, coverage validation, and claim/loss reporting, using Python 3.11+ (FastAPI), SQLite for persistent storage, and a single-page HTML/JavaScript frontend. No authentication or external dependencies are permitted.
 
-### 1.2 Delivery mode
+### 1.1 Architecture Summary
 
-**LITE mode** is selected because the system has three runtime components (browser UI, Flask application, SQLite), no external integrations, and a small domain model. The design still specifies API contracts, validation, data integrity, security boundaries, deployment, quantified NFRs, and traceability.
+- **Frontend:** Single-page application (SPA) in HTML + JavaScript (no framework assumed) interacting with the backend via RESTful APIs.
+- **Backend:** FastAPI-based Python 3.11+ application providing all business logic and data access layers, exposing OpenAPI 3.1-compliant endpoints for all workflows.
+- **Database:** In-memory or file-based SQLite database, managed by backend (no external DB/process).
+- **Stack:** Python 3.11+, FastAPI, SQLite, built-in Python stdlib (no extra dependencies unless integral to Python/FastAPI/SQLite itself).
 
-### 1.3 Technology stack
+### 1.2 Major System Components
 
-| Concern | Decision | Rationale and trade-off |
-|---|---|---|
-| UI | Server-rendered HTML with progressive JavaScript | Keeps the app self-contained and avoids a separate frontend build. Trade-off: less suitable for a large interactive product than React/Vue. |
-| API/runtime | Python 3.12, Flask 3.x, synchronous REST endpoints | Minimal setup and clear separation of handlers and domain services. Trade-off: Flask's synchronous model is sufficient for the target load but not intended for high-concurrency production workloads. |
-| Persistence | SQLite 3 through SQLAlchemy 2.x | Zero-install local relational store with transactions and foreign keys. Trade-off: limited concurrent writes and horizontal scale. |
-| Validation | Explicit service-layer validation with typed request schemas | Keeps business rules testable independently from HTTP handlers. |
-| Packaging | `venv` plus `requirements.txt` | Reproducible local execution without requiring Docker. |
-| Testing | pytest with an isolated temporary SQLite database | Fast unit and integration verification of rating and coverage rules. |
+- **API Controller Layer:** Maps HTTP requests to service logic, orchestrates user workflow steps.
+- **Service & Domain Logic:** Implements business rules: fleet/vehicle/driver validation/scoring, underwriting, premium calcs, FNOL/claim workflow.
+- **Persistence Layer:** Simple ORM/data access for all entities, enforcing referential integrity in SQLite.
+- **Frontend SPA:** Dynamic HTML/JavaScript interface, making AJAX/fetch calls to backend endpoints.
 
-### 1.4 Tailoring decisions
+### 1.3 Principal Workflows
 
-| Topic | Included / omitted | Reason |
-|---|---|---|
-| Architecture and runtime flows | Included | Four linked transactional capabilities require explicit call and validation paths. |
-| Domain rules and state lifecycles | Included | Driver eligibility, coverage dates, policy status, and claim status are material business rules. |
-| Relational data design | Included | Policy and Claim have referential and date integrity requirements. |
-| REST contracts | Included | Browser and API interactions must be implementable consistently. |
-| Authentication and authorization | Included at boundary level | BR-26 identifies the gap; local demo uses a trusted environment and production controls are specified as a gate. |
-| Async messaging | Omitted | No asynchronous requirement or broker exists in the BRD. |
-| External integrations | Omitted | BRD explicitly excludes carrier, payment, identity, fraud, and notification systems. |
-| Cloud-native microservices | Omitted | The requested app is lightweight and self-contained; a modular monolith avoids distributed-system overhead. |
+1. **Fleet Quotation**: User enters fleet, vehicle, driver info → system validates eligibility and computes quote/premium → user refines or submits for policy.
+2. **Policy Issuance/Endorsement**: User accepts quote → policy details/limits validated → policy record created/updated, documents generated.
+3. **Underwriting**: Each vehicle and driver in fleet undergoes risk classification and score calculation at quote and endorsement.
+4. **Loss Reporting & Claims**: User submits FNOL form (incident, involved drivers/vehicles) → backend validates, registers claim record.
+5. **Coverage Limit Enforcement**: Throughout, any change triggers coverage validation; inadequate limits block progression.
 
-## 2. Scope and Architectural Decisions
+### 1.4 Design Constraints & Assumptions
 
-### 2.1 In scope
+- **No Authentication:** All workflows accessible to any user in browser, PII masking on UI, backend rate-limited (to curb abuse).
+- **No External APIs or Libraries:** Only Python/FastAPI stdlib, built-in SQLite; no external packages.
+- **Single Node:** Designed for serial execution, but clear separation between layers for easy migration if needed.
 
-The application calculates a premium from driver age and vehicle type, creates a policy from an eligible quote, accepts a basic FNOL against a valid policy, and retrieves claim status. It persists identifiers, rating inputs, premium, coverage dates, status, descriptions, and timestamps.
+---
 
-### 2.2 Out of scope
+## 2. System Architecture Diagram
 
-Payment, authentication, customer accounts, full underwriting, policy endorsements/cancellations workflow, claims adjudication/settlement, document uploads, notifications, fraud scoring, deductible calculation, and production regulatory workflows are excluded.
-
-### 2.3 Key decisions
-
-1. **Modular monolith over microservices:** one deployable Flask application provides clear modules (`rating`, `policies`, `claims`) and a single SQLite transaction boundary. This minimizes setup and operational cost; the trade-off is that independent scaling is unavailable.
-2. **Quote persisted before binding:** a quote receives a stable identifier and rating version. Binding references that quote and copies the rated inputs and premium, preventing silent repricing.
-3. **Inclusive coverage dates:** loss dates equal to `coverage_start` or `coverage_end` are covered. This resolves the BRD boundary assumption deterministically.
-4. **UTC timestamps and ISO dates:** timestamps are stored in UTC; date-only policy and loss dates use `YYYY-MM-DD`.
-5. **Business rules in services, not routes:** route handlers translate HTTP requests; domain services own rating, eligibility, and coverage decisions. This permits direct unit testing without a web server.
-
-## 3. System Architecture
-
-### 3.1 Logical topology
+The following diagram depicts core system components and data flows between the SPA, FastAPI backend, and SQLite database.
 
 ```mermaid
-graph TD
-  Browser[Browser UI] --> Flask[Flask Application]
-  Flask --> Rating[Rating Service]
-  Flask --> Policy[Policy Service]
-  Flask --> Claims[Claim Service]
-  Rating --> SQLite[(SQLite Database)]
-  Policy --> SQLite
-  Claims --> SQLite
+flowchart TD
+    subgraph browser["User's Browser"]
+        fe["Frontend SPA (HTML/JS)"]
+    end
+
+    subgraph api["Backend (FastAPI, Python 3.11+)"]
+        api_ctrl["API Controller Layer"]
+        service["Service & Domain Logic"]
+        dal["Persistence Layer (SQLite ORM/DAO)"]
+    end
+
+    subgraph db["Data Store"]
+        sqlite["SQLite DB"]
+    end
+
+    fe -- "AJAX/REST calls (JSON)" --> api_ctrl
+    api_ctrl -- "Service Invocation" --> service
+    service -- "Data Access" --> dal
+    dal -- "SQL ORM/Direct" --> sqlite
+
+    sqlite -- "Relational Data" --> dal
+    dal -- "Domain Entities" --> service
+    service -- "Response Data" --> api_ctrl
+    api_ctrl -- "JSON Response" --> fe
+end
 ```
 
-> Diagram validation was attempted through the diagram renderer, but the renderer returned a platform error. The block is intentionally limited to standard Mermaid `graph TD` syntax.
+---
 
-### 3.2 Component responsibilities
+## 3. Major Business Processes & Flows
 
-| Component | Responsibilities | Must not do |
-|---|---|---|
-| Browser UI | Collect inputs, call REST endpoints, render quote/policy/claim responses and validation messages | Calculate authoritative premiums or decide coverage locally |
-| Flask HTTP layer | Routing, JSON/form parsing, HTTP status mapping, request correlation ID, response serialization | Contain rating or eligibility formulas |
-| Rating service | Validate age/type, apply versioned rate table, round premium to cents, create quote | Bind policies or inspect claim data |
-| Policy service | Validate quote and dates, create policy, expose active/expired determination | Accept claims directly |
-| Claim service | Validate policy existence/status and loss coverage, create claim, return status | Modify policy coverage or premium |
-| SQLAlchemy repository layer | Transactions, queries, foreign keys, indexes, persistence errors | Apply UI-specific behavior |
+### 3.1 Fleet Quote Management
+- User submits fleet/vehicle/driver data
+- System checks fleet/vehicle/driver eligibility (size, type, age, etc.), classifies risk, calculates preliminary premium
+- Quote and risk summary presented to user
+- User edits or submits quote for policy binding
 
-### 3.3 Module layout
+### 3.2 Policy Administration
+- Conversion of quote to policy (on user action)
+- Policy, vehicles, drivers, and endorsements persisted atomically
+- Digital document generation (JSON/print-friendly HTML spec)
+- Track status, support amendments/renewals, complete audit trail
 
-```text
-app/
-  __init__.py             # Flask factory and configuration
-  routes/
-    quotes.py
-    policies.py
-    claims.py
-  domain/
-    rating.py
-    policy_service.py
-    claim_service.py
-    errors.py
-  models.py               # Quote, Policy, Claim ORM models
-  repositories.py
-  templates/
-  static/
-tests/
-  test_rating.py
-  test_policy_claim_validation.py
-run.py
-requirements.txt
-```
+### 3.3 Vehicle & Driver Underwriting
+- Vehicle validation (type, year, use, history)
+- Driver validation (age, license, accident points, experience)
+- Risk scoring w/ configurable parameters (e.g., weightings for accidents, age tiers)
 
-The application factory creates the database engine, enables SQLite foreign keys, registers routes, and injects configuration. Services receive repositories through constructor parameters so tests can use an isolated database.
+### 3.4 Premium Calculation
+- Factor-based, transparent calculation (vehicle type, usage, driver, radius, history)
+- Applies surcharges for risk triggers, discounts for clean records
+- Supports per-vehicle/driver/fleet blended pricing
 
-## 4. Domain Rules and Runtime Flows
+### 3.5 Coverage Validation
+- Checks coverage amounts vs. regulatory minimums/maximums
+- Prevents non-compliant policies at quote or endorsement
+- User-facing advisories and error explanations
 
-### 4.1 Rating rules
+### 3.6 Loss Reporting & Claims
+- FNOL submitted on eligible policy only
+- Mandatory incident/vehicle/driver fields
+- Registers claim and links to policy, blocks duplicates
+- Claim status and audit history tracked
 
-The initial implementation uses a deterministic, versioned rate table. These values are explicit design assumptions because the BRD requires the business to approve final rates before production:
+---
 
-| Rule | Value |
-|---|---:|
-| Minimum eligible driver age | 18 years |
-| Age 18–24 multiplier | 1.50 |
-| Age 25–64 multiplier | 1.00 |
-| Age 65+ multiplier | 1.20 |
-| Base premium: sedan | 600.00 |
-| Base premium: SUV | 750.00 |
-| Base premium: sports | 1,000.00 |
-| Currency and precision | USD, 2 decimal places |
-| Formula | `base_premium(vehicle_type) × age_multiplier(age)` |
-| Rating version | `v1` |
+## 4. Domain Model & Database Schema
 
-Age must be an integer from 0 through 120 at input validation. Ages below 18 are declined with `DRIVER_UNDERAGE`; unknown vehicle types are rejected with `UNSUPPORTED_VEHICLE_TYPE`. Premium rounding uses decimal arithmetic with half-up rounding, never binary floating-point arithmetic.
-
-### 4.2 Policy rules
-
-- A policy can be bound only from an existing quote that is not already bound.
-- `coverage_start` must be a valid ISO date.
-- `coverage_end` must be strictly later than `coverage_start`.
-- Newly bound policies have status `ACTIVE`.
-- A policy is claim-eligible only when its stored status is `ACTIVE` and the loss date is between the coverage dates inclusively.
-- Runtime status evaluation treats an `ACTIVE` policy with a current date after `coverage_end` as expired for claim validation; the record is not silently mutated during a read.
-- A quote is bound at most once, enforced by a unique constraint on `policy.quote_id`.
-
-### 4.3 FNOL rules and edge cases
-
-- The policy identifier must exist.
-- The policy must be `ACTIVE`.
-- Loss date and report date must parse as ISO dates.
-- Loss date must satisfy `coverage_start <= loss_date <= coverage_end`.
-- Report date must be on or after loss date; this is a conservative operational assumption and returns `REPORT_BEFORE_LOSS` when violated.
-- Loss description must be 10–2,000 characters after trimming.
-- A valid submission creates a claim with status `SUBMITTED`.
-- An unknown claim identifier returns HTTP 404 and never creates a record.
-- Duplicate submissions are not automatically deduplicated in the basic release; clients should retain the returned claim ID. A future idempotency key is recommended before production use.
-
-### 4.4 Main transaction flow
-
-```mermaid
-sequenceDiagram
-  actor User
-  participant UI as Browser UI
-  participant API as Flask App
-  participant R as Rating Service
-  participant DB as SQLite
-  User->>UI: Enter age and vehicle type
-  UI->>API: POST /api/quotes
-  API->>R: Validate and calculate premium
-  R-->>API: Premium or validation error
-  API->>DB: Persist quote
-  API-->>UI: Quote response
-  User->>UI: Bind quote with coverage dates
-  UI->>API: POST /api/policies
-  API->>DB: Validate quote and insert policy
-  API-->>UI: Policy identifier
-  User->>UI: Submit FNOL
-  UI->>API: POST /api/claims
-  API->>DB: Validate policy and loss date
-  API->>DB: Insert claim
-  API-->>UI: Claim identifier and status
-```
-
-### 4.5 Lifecycle states
-
-```mermaid
-stateDiagram-v2
-  [*] --> ACTIVE: bind policy
-  ACTIVE --> EXPIRED: coverage end passed
-  ACTIVE --> CANCELLED: administrative cancellation
-  EXPIRED --> [*]
-  CANCELLED --> [*]
-
-  [*] --> SUBMITTED: create FNOL
-  SUBMITTED --> UNDER_REVIEW: review begins
-  UNDER_REVIEW --> CLOSED: claim resolved
-  CLOSED --> [*]
-```
-
-The application implements `ACTIVE`, `EXPIRED`, `CANCELLED` policy values and `SUBMITTED`, `UNDER_REVIEW`, `CLOSED` claim values. Only creation of `ACTIVE` policies and `SUBMITTED` claims is in the initial API; subsequent transitions require an operations capability in a later release.
-
-## 5. Data Design
-
-### 5.1 Relational model
+### 4.1 Entity Relationship Diagram (ERD)
 
 ```mermaid
 erDiagram
-  QUOTE ||--o| POLICY : binds_to
-  POLICY ||--o{ CLAIM : has
-  QUOTE {
-    string quote_id PK
-    integer driver_age
-    string vehicle_type
-    decimal premium
-    string rating_version
-    datetime created_at
-  }
-  POLICY {
-    string policy_id PK
-    string quote_id FK
-    integer driver_age
-    string vehicle_type
-    decimal premium
-    date coverage_start
-    date coverage_end
-    string status
-    datetime created_at
-  }
-  CLAIM {
-    string claim_id PK
-    string policy_id FK
-    date loss_date
-    date report_date
-    string loss_description
-    string status
-    datetime created_at
-  }
+    FLEET ||--o{ VEHICLE : "owns"
+    FLEET ||--o{ DRIVER : "employs"
+    FLEET ||--o{ POLICY : "has"
+    POLICY ||--o{ VEHICLE : "covers"
+    POLICY ||--o{ DRIVER : "includes"
+    POLICY ||--o{ ENDORSEMENT : "may have"
+    POLICY ||--o{ CLAIM : "may have"
+    CLAIM }o--|| VEHICLE : "about"
+    CLAIM }o--|| DRIVER : "involves"
+
+    FLEET {
+      id INTEGER PK
+      name TEXT
+      business_info TEXT
+      op_radius INTEGER
+    }
+    VEHICLE {
+      id INTEGER PK
+      fleet_id INTEGER FK
+      type TEXT
+      year INTEGER
+      usage TEXT
+      maintenance TEXT
+      risk_score REAL
+    }
+    DRIVER {
+      id INTEGER PK
+      fleet_id INTEGER FK
+      name TEXT
+      age INTEGER
+      license_type TEXT
+      license_status TEXT
+      accident_pts INTEGER
+      experience INTEGER
+      risk_score REAL
+    }
+    QUOTE {
+      id INTEGER PK
+      fleet_id INTEGER FK
+      summary TEXT
+      premium REAL
+      created_at DATETIME
+      status TEXT
+    }
+    POLICY {
+      id INTEGER PK
+      fleet_id INTEGER FK
+      quote_id INTEGER FK
+      coverage_limit REAL
+      terms TEXT
+      status TEXT
+      issued_at DATETIME
+    }
+    ENDORSEMENT {
+      id INTEGER PK
+      policy_id INTEGER FK
+      change_desc TEXT
+      created_at DATETIME
+    }
+    CLAIM {
+      id INTEGER PK
+      policy_id INTEGER FK
+      incident_date DATETIME
+      location TEXT
+      description TEXT
+      status TEXT
+      created_at DATETIME
+    }
 ```
 
-### 5.2 Entity constraints and indexes
+### 4.2 Table Summary
+- **Fleet:** Unique business fleets (with operation radius)
+- **Vehicle:** All vehicles, attributes for eligibility/risk
+- **Driver:** All drivers, attributes for eligibility/risk
+- **Quote:** Fleet + risk summary, premium, status
+- **Policy:** Bound policy object, coverage, terms, track issuance
+- **Endorsement:** Policy changes/audit
+- **Claim:** FNOL and claim tracking
 
-| Entity | Fields and constraints |
-|---|---|
-| `quote` | `quote_id` UUID string primary key; `driver_age` integer; `vehicle_type` constrained by service to `sedan`, `suv`, `sports`; `premium` numeric(10,2); `rating_version` required; `created_at` UTC required. |
-| `policy` | `policy_id` UUID primary key; `quote_id` foreign key and unique; copied rating inputs; `coverage_start`, `coverage_end`; `status` constrained to lifecycle values; `created_at` UTC. |
-| `claim` | `claim_id` UUID primary key; `policy_id` foreign key; `loss_date`, `report_date`; `loss_description`; `status`; `created_at` UTC. |
+### 4.3 Data Integrity & Audit
+- All FKs enforced
+- All status-changing actions recorded with timestamp
+- Sensitive fields (PII, accident history) masked in UI as needed
 
-Indexes: `policy(quote_id)` unique, `policy(status, coverage_end)`, `claim(policy_id, loss_date)`, and `claim(status, created_at)`. SQLite foreign keys are enabled on every connection. Each bind and claim submission uses one transaction; failed validation rolls back with no partial record.
+---
 
-### 5.3 Retention and integrity
+## 5. API & Interface Design
 
-For the local demonstration, data is retained in the SQLite file until explicitly deleted. The application must not claim production retention compliance. A production migration should move to PostgreSQL, add authenticated subjects, immutable audit records, encrypted backups, and a documented retention schedule. SQLite WAL mode is enabled for better read concurrency; a single application process is the supported local topology.
+### 5.1 Endpoint Summary
+All endpoints under `/api/v1/`, stateless, open (no auth), JSON request/response.
 
-## 6. REST API Contracts
+| Path | Method | Description |
+|------|--------|-------------|
+| /fleets | GET, POST | List, create fleets |
+| /fleets/{id} | GET, PUT, DELETE | Get/update/delete fleet |
+| /vehicles | GET, POST | List/add vehicle(s) |
+| /vehicles/{id} | GET, PUT, DELETE | Get/update/delete vehicle |
+| /drivers | GET, POST | List/add driver(s) |
+| /drivers/{id} | GET, PUT, DELETE | Get/update/delete driver |
+| /quotes | POST | Create fleet quote (fleet+vehicle+driver info) |
+| /quotes/{id} | GET | Fetch quote with details |
+| /policies | POST | Issue policy from quote |
+| /policies/{id} | GET, PUT, DELETE | Get/update/delete policy |
+| /endorsements | POST | Create endorsement/change on policy |
+| /fnol | POST | First notice of loss, create claim |
+| /claims/{id} | GET | Claim status/details |
 
-All endpoints are under `/api/v1`, accept and return JSON, and use `Content-Type: application/json`. Responses include `request_id` for troubleshooting. The browser may use the same endpoints; HTML rendering is a thin client.
+### 5.2 Typical API Call Sequences
+- **New Quote:** POST /fleets → POST /vehicles (for fleet) → POST /drivers (for fleet) → POST /quotes → GET /quotes/{id}
+- **Issue Policy:** POST /policies (quote_id, coverage) → GET /policies/{id}
+- **Endorsement:** POST /endorsements (policy_id, changes)
+- **Report Loss:** POST /fnol (policy_id, details)
+- **Track Claim:** GET /claims/{id}
 
-| Method and path | Request | Success | Key errors |
-|---|---|---|---|
-| `POST /quotes` | `{ "driver_age": 30, "vehicle_type": "sedan" }` | `201 { quote_id, premium, currency, rating_version, eligible }` | `400 INVALID_INPUT`, `422 DRIVER_UNDERAGE`, `422 UNSUPPORTED_VEHICLE_TYPE` |
-| `POST /policies` | `{ "quote_id": "...", "coverage_start": "2026-12-01", "coverage_end": "2027-11-30" }` | `201 { policy_id, quote_id, premium, status, coverage_start, coverage_end }` | `404 QUOTE_NOT_FOUND`, `409 QUOTE_ALREADY_BOUND`, `400 INVALID_COVERAGE_DATES` |
-| `GET /policies/{policy_id}` | none | `200` policy representation | `404 POLICY_NOT_FOUND` |
-| `POST /claims` | `{ "policy_id": "...", "loss_date": "2027-01-10", "report_date": "2027-01-11", "loss_description": "Rear-end collision at intersection" }` | `201 { claim_id, policy_id, loss_date, report_date, status }` | `404 POLICY_NOT_FOUND`, `422 POLICY_NOT_CLAIM_ELIGIBLE`, `422 LOSS_OUTSIDE_COVERAGE`, `400 INVALID_CLAIM_DATES`, `422 REPORT_BEFORE_LOSS` |
-| `GET /claims/{claim_id}` | none | `200` claim representation | `404 CLAIM_NOT_FOUND` |
+### 5.3 OpenAPI Spec
+- All endpoints described via OpenAPI 3.1 (FastAPI auto-docs at /docs)
 
-### 6.1 Standard error shape
+### 5.4 User Interface Flows
+- Dynamic single-page UI shows quote/policy/claim screens
+- AJAX calls per above API
+- PII masked where displayed
 
-```json
-{
-  "error": {
-    "code": "LOSS_OUTSIDE_COVERAGE",
-    "message": "The loss date is outside the policy coverage period.",
-    "field": "loss_date"
-  },
-  "request_id": "4be0643f-..."
-}
-```
+---
+## 6. Core Business Logic & Rules Implementation
 
-Messages are actionable but do not include SQL, stack traces, filesystem paths, or secrets. HTTP mapping is stable: malformed JSON or missing fields `400`, unknown resources `404`, business conflicts `409`, and validly formed but ineligible business requests `422`.
+### 6.1 Fleet Eligibility Validation
+- Enforced at /quotes
+- Min/max fleet size (e.g., 2–500), operation region
+- Only eligible vehicle types/usage allowed
+- Non-compliant fleets blocked, advisories returned
 
-### 6.2 Service pseudocode
+### 6.2 Vehicle & Driver Risk Classification and Scoring
+- Vehicles classified by type, usage, year, maintenance; scored accordingly
+- Drivers scored (age, license, accident pts, experience)
+- All cutoffs/configurable within allowed parameters in service code, not database
 
-```python
-def calculate_premium(age: int, vehicle_type: str) -> Decimal:
-    validate_age(age)                 # 18..120; underage is a domain error
-    base = BASE_PREMIUMS[vehicle_type] # unknown type is a domain error
-    multiplier = age_multiplier(age)
-    return (base * multiplier).quantize(Decimal("0.01"), ROUND_HALF_UP)
+### 6.3 Premium Calculation
+- Premium = base (vehicle type) × usage, radius factor, driver risk, loss history modifier
+- Surcharges for high-risk; discounts for verified safety or clean records
+- Values exposed to UI for transparency
 
+### 6.4 Policy Issuance & Endorsement Validation
+- Policy/endorsement only if all eligibility and coverage rules pass
+- Change triggers full reevaluation; atomic update
+- Complete audit trail (policy record retains all changes)
 
-def submit_claim(policy, loss_date, report_date, description):
-    if policy.status != "ACTIVE":
-        raise PolicyNotClaimEligible()
-    if not policy.coverage_start <= loss_date <= policy.coverage_end:
-        raise LossOutsideCoverage()
-    if report_date < loss_date:
-        raise ReportBeforeLoss()
-    return claim_repository.insert(..., status="SUBMITTED")
-```
+### 6.5 Coverage Limit Validation
+- All coverage checked vs. min/max allowed limits (enforced on policy issue/update)
+- Rejection/advisory on validation failure
 
-## 7. Security and Privacy
+### 6.6 Loss Reporting / FNOL & Claim Registration
+- FNOL endpoint requires all mandatory fields, blocks duplicates
+- Claims linked to valid/active policy only; status tracked
 
-### 7.1 Initial local boundary
+---
 
-The local demonstration binds to `127.0.0.1` by default and does not expose a public listener. Flask debug mode is disabled outside an explicit developer setting. `SECRET_KEY` and database paths are supplied through environment variables; no credentials are committed to source control.
+## 7. Non-Functional Requirements (NFRs)
 
-Because BRD-26 provides no identity requirements, the initial API has no authentication or authorization. This is acceptable only for a trusted local environment and is a release blocker for internet exposure. Production must add OIDC/OAuth2 authentication, policyholder ownership checks, claims-operations roles, rate limiting, CSRF protection for cookie sessions, TLS, and security logging.
+| NFR Category    | Requirement                                           | Justification/Notes                   |
+|-----------------|------------------------------------------------------|---------------------------------------|
+| Performance     | < 2 sec response for quote/policy ops @ ≤50 users    | User experience benchmark             |
+| Scalability     | 10,000 policies, 100,000 vehicles, 20,000 claims     | Fits SQLite storage, single-node perf |
+| Availability    | ≥99.5% uptime/month                                  | Single process, local SQLite          |
+| Data Integrity  | Enforce referential integrity, no silent loss        | SQLite FKs, explicit error handling   |
+| Usability       | SPA, accessible UI (WCAG 2.1 AA), no login           | UX for carriers, demo/test            |
+| Security        | No auth; PII always masked in UI; backend rate limit | Regulatory/safety, DoS mitigation     |
+| Maintainability | Modular, well-documented code, open stack            | Easy to handoff, fully open-source    |
 
-### 7.2 Data protection controls
+---
 
-- Validate and length-limit all incoming strings; use SQLAlchemy parameter binding.
-- Store only the minimum fields in scope; do not collect government IDs, payment details, or unnecessary sensitive data.
-- Mask identifiers in logs except for a short correlation-safe suffix.
-- Restrict SQLite file permissions to the application user.
-- Run dependency scanning and pin versions in `requirements.txt`.
-- Use HTTPS and encrypted managed database storage before any shared deployment.
-- Record creation timestamps and request IDs for operational auditability; do not present the local log as a regulatory audit trail.
+## 8. Observability
 
-## 8. Local Deployment and Delivery
+| Metric/Signal              | Collection Point              | Dashboard/Alert                          |
+|----------------------------|-------------------------------|------------------------------------------|
+| API request/response times | FastAPI middleware            | API latency/availability chart           |
+| Quote/policy ops count     | API service (quote, policy)   | Volume trends, anomalies                 |
+| Failed validations/errors  | API service, error handler    | Error log stream, high-error alert       |
+| FNOL/Claim submissions     | Claim service                 | Claims per period, drops, duplicates     |
+| Audit log                  | Data layer (writes/updates)   | Per-entity change/feed for admin/debug   |
 
-### 8.1 Run locally
+- All logs stored in SQLite (audit/event/counter tables)
+- Simple admin screen for viewing logs and top-line metrics
+- Alert thresholds: if 5+ validation errors in 1 min, admin alert; if latency > 1s on 10%+ ops, performance alert
 
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\\Scripts\\activate
-pip install -r requirements.txt
-export DATABASE_URL=sqlite:///./insurance.db
-export FLASK_ENV=production
-python run.py
-```
+---
 
-Open `http://127.0.0.1:5000`. Database tables are created through an explicit initialization command or application startup migration for the demo. A production implementation should use Alembic migrations rather than implicit schema creation.
+## 9. Scalability & Capacity Plan
 
-### 8.2 Deployment topology
+| Component      | Scaling Model   | Capacity Assumptions                     |
+|---------------|-----------------|------------------------------------------|
+| FastAPI App   | Process/thread  | 50 concurrent users, 5 req/s peak        |
+| SQLite        | Local file      | 10,000 policies, 100,000 vehicles/drivers|
+| Browser SPA   | Static HTML/JS  | Unlimited, stateless                    |
 
+- SQLite WAL mode; keep DB <1GB for perf (<200K rows typical)
+- All CRUD APIs paginated for large entities
+
+---
+
+## 10. Module Dependencies
+
+| Module             | Depends On        | Description                                    |
+|--------------------|------------------|------------------------------------------------|
+| Frontend SPA       | API Controller   | Consumes backend API via AJAX                  |
+| API Controller     | Domain Services  | HTTP routing; exposes business ops             |
+| Domain Services    | Persistence      | All insurance logic; uses DAOs                 |
+| Persistence (DAO)  | SQLite           | Data access, referential integrity             |
+| SQLite DB          | None             | File or memory-mode RDBMS                      |
+
+### Dependency Graph
 ```mermaid
-graph TD
-  Developer[Developer workstation] --> Venv[Python virtual environment]
-  Venv --> Flask[Flask process on loopback]
-  Flask --> DB[(SQLite file with WAL)]
-  Tests[pytest suite] --> Flask
+flowchart TD
+    fe["Frontend SPA"] --> api["API Controller"]
+    api --> svc["Domain Services"]
+    svc --> dao["Persistence/DAO"]
+    dao --> sqlite["SQLite DB"]
 ```
 
-The supported deployment is one Flask process and one SQLite file. If multiple workers or hosts are required, migrate to PostgreSQL before scaling; do not place a shared SQLite file on a network filesystem. CI should run formatting, static checks, unit tests, API tests, dependency scanning, and a clean-start smoke test on every pull request.
+---
+## 11. Architecture Decision Records (ADRs)
 
-### 8.3 Release gates
+### ADR-001: Python 3.11+ & FastAPI
+- **Status:** Accepted (2026-12-03)
+- **Context:** Language and API stack selection for ease, popularity.
+- **Decision:** Use latest Python, FastAPI for async/non-blocking, built-in OpenAPI, and async IO.
+- **Alternatives:** Flask (less async/typing support), Django (heavier, ORM-centric, too much for this scale).
+- **Consequences:** Rapid dev, great docs, easy for Python devs.
 
-A release is accepted only when the test suite passes, schema initialization succeeds from an empty database, all required API error codes are stable, and the three rating tests plus two coverage validation checks are green. Public deployment additionally requires authentication, TLS, secret management, backup/restore validation, and a privacy review.
+### ADR-002: SQLite Only; No External DB
+- **Status:** Accepted (2026-12-03)
+- **Context:** Data persistence with no external infra/node.
+- **Decision:** SQLite, file or in-memory depending on deploy.
+- **Alternatives:** PostgreSQL/MySQL (external deps, against constraints), in-memory Python structures (no audit/data loss).
+- **Consequences:** Zero admin, safe, sufficient for data volumes required.
 
-## 9. Quality Attributes, Operations, and Resilience
+### ADR-003: No Authentication
+- **Status:** Accepted (2026-12-03)
+- **Context:** Usability for demo/POC/workshop/low-risk carrier use.
+- **Decision:** No logins or identities anywhere.
+- **Alternatives:** Lightweight JWT, session tokens, OpenID Connect.
+- **Consequences:** No user control, potential for DoS/abuse/scenario requirements. Rate limiting added as mitigation.
 
-### 9.1 Quantified NFR targets
+### ADR-004: SPA Frontend, No JS Framework
+- **Status:** Accepted (2026-12-03)
+- **Context:** Simplicity, no dependencies, meets demo/test scope.
+- **Decision:** Raw JS/HTML SPA, AJAX + fetch calls to API endpoints.
+- **Alternatives:** React/Vue (nice dexterity, but dependency-free mandated).
+- **Consequences:** Lightweight, but harder maintain for large UI; best fit for demo/small-team.
 
-| Attribute | Initial target | Design mechanism | Verification |
-|---|---:|---|---|
-| Quote API latency | ≤250 ms p95 for 20 requests/second on a developer laptop | In-process rating table, indexed SQLite writes | pytest benchmark and load test |
-| Policy/claim API latency | ≤350 ms p95 for 10 requests/second | Single transaction and indexed foreign-key lookups | API load test |
-| Throughput | 20 quote requests/second and 10 write requests/second | One process; scale requires PostgreSQL and multiple workers | 60-second load test |
-| Availability | 99.0% during planned local demonstration windows | Process restart and database integrity checks | Smoke monitoring |
-| Data durability | RPO 24 hours and RTO 4 hours for a backed-up local database | Daily copy of SQLite file while quiesced; documented restore | Restore drill |
-| Validation correctness | 100% pass rate for mandatory rule tests | Pure service functions and deterministic rate version | pytest gate |
-| Startup | ≤5 seconds from process launch to healthy endpoint | Small app and local schema check | CI smoke test |
-| Cost | ≤$10/month incremental infrastructure for local/demo hosting | Local process and SQLite; no managed services | Monthly cost review |
+### ADR-005: Business Logic by Service Layer; Config in Code
+- **Status:** Accepted (2026-12-03)
+- **Context:** Where to hold logic/rules for fleet/driver/vehicle scoring, etc.
+- **Decision:** All business rules/scores live in Python service code, not DB or config file, for portability and zero-dependency.
+- **Alternatives:** Config from DB/yaml/toml; external rule engine.
+- **Consequences:** Single deployable, but changes require code edit/redeploy.
 
-The availability, RPO/RTO, and cost targets apply to a controlled demonstration. They are not production insurance-service commitments.
+---
 
-### 9.2 Observability
+## 12. Appendix: Key Sample Business Rules (Illustrative)
 
-| Signal | Implementation | Alert or action |
-|---|---|---|
-| Structured logs | JSON logs containing timestamp, level, route, status, duration, request ID, and error code | Investigate any unhandled 5xx; never log request bodies by default |
-| Metrics | Counters for quotes, policy binds, FNOL accepted/rejected; histogram for route latency; gauge for DB connectivity | Alert on 5xx >2% over 5 minutes or DB health failure |
-| Tracing | Request ID propagation through route and service logs; OpenTelemetry is optional only when deployed beyond local mode | Correlate a failed user transaction across layers |
-| Health | `GET /healthz` checks process; `GET /readyz` checks database query | Do not accept traffic when readiness fails |
+### 12.1 Fleet Eligibility
+- Fleet size: 2 ≤ N ≤ 500
+- Permitted vehicles: sedans, light trucks, cargo vans (exclude motorcycles/farm equipment)
+- Operation radius: ≤ 150 miles for standard risk; >150 triggers surcharge
 
-### 9.3 Failure handling
+### 12.2 Vehicle and Driver Rules
+- Vehicle year: ≥ 2010
+- Driver age: ≥ 21
+- Driver license: Valid, active; no suspensions
+- Accident points (last 3 years): ≤ 3 for eligibility; >3 triggers decline or surcharge
 
-- Database lock or transient operational errors return HTTP 503 with a request ID; the client may retry only idempotent GET requests.
-- Validation errors are not retried.
-- UUIDs are generated before insert and returned only after commit.
-- A failed transaction leaves no policy or claim record.
-- A corrupt or missing database stops readiness and emits a high-severity startup log rather than silently recreating data.
+### 12.3 Premium Calculation (Sample)
+- Base per vehicle (
+  - sedan: $400/year
+  - light truck/cargo: $600/year
+)
+- +10% premium for operation radius >150 miles
+- −5%/vehicle with zero loss and drivers with no accidents
+- +20% per driver with >2 accident points (max 2x base)
 
-## 10. Testable Engineering Baseline
+### 12.4 Coverage Minimum/Maximum
+- Min limit: $500,000 liability/vehicle
+- Max limit: $3,000,000 liability/vehicle
 
-The architecture requires these focused tests; the QA phase may expand them without changing the design boundary:
+### 12.5 FNOL/Claim
+- Incident date, location, involved vehicle(s)/driver(s), summary required
+- Duplicate check on policy+incident date/vehicle
 
-1. **Standard rating:** age 30, sedan → `600.00`.
-2. **Young-driver rating:** age 20, SUV → `1125.00` (`750.00 × 1.50`).
-3. **Senior-driver rating:** age 70, sports → `1200.00` (`1000.00 × 1.20`).
-4. **Coverage-before-start validation:** loss date before `coverage_start` → `LOSS_OUTSIDE_COVERAGE`, no claim row.
-5. **Expired/after-end validation:** loss date after `coverage_end` or policy status `EXPIRED` → `POLICY_NOT_CLAIM_ELIGIBLE` or `LOSS_OUTSIDE_COVERAGE`, no claim row.
+---
 
-Additional mandatory checks cover underage drivers, unsupported vehicle types, invalid policy dates, unknown policy IDs, unknown claim IDs, and report date before loss date. Tests should assert both HTTP error contracts and database non-creation for rejected writes.
-
-## 11. Future P&C Enhancements
-
-1. **Deductible and coverage calculation:** add coverage selections, deductible options, limits, and transparent premium adjustments. Store the selected product/rating version on the policy so historical calculations remain reproducible.
-2. **Fraud and anomaly scoring:** add a separately versioned risk service that evaluates claim signals asynchronously, stores an explainable score and model version, and routes high-risk claims for manual review. It must not silently deny coverage or replace claims operations decisions.
-
-Further production evolution includes PostgreSQL migration, OIDC identity, payment integration, document/photo upload with malware scanning, notifications, adjuster assignment, and audited status transitions.
-
-## 12. Risks, Assumptions, and Constraints
-
-### 12.1 Assumptions
-
-| ID | Assumption and design consequence |
-|---|---|
-| A-01 | Minimum eligible age is 18; business must approve before production. |
-| A-02 | Vehicle types are `sedan`, `suv`, and `sports`; unsupported values are rejected. |
-| A-03 | Rates, USD currency, half-up cents rounding, and rating version `v1` are demonstration assumptions. |
-| A-04 | Coverage start and end dates are inclusive. |
-| A-05 | Report date cannot precede loss date. |
-| A-06 | The application runs in a trusted local environment without authentication; public use requires the security controls in §7. |
-| A-07 | Initial status values are `ACTIVE` for policies and `SUBMITTED` for claims. |
-
-### 12.2 Risks and mitigations
-
-| Risk | Impact | Mitigation |
-|---|---|---|
-| Business rates or eligibility change | Incorrect premium or acceptance decision | Version rate tables and keep business configuration outside route code; approve values before release |
-| SQLite write contention | Failed or slow concurrent binds/claims | Keep one-process scope; migrate to PostgreSQL before multi-worker deployment |
-| Unauthenticated access | Unauthorized policy/claim disclosure | Loopback-only default; treat OIDC and ownership authorization as production gates |
-| Duplicate FNOL submissions | Duplicate claims | Add an idempotency key and deduplication rule before production |
-| Local file loss | Lost policies and claims | Daily quiesced backups for demo; managed database and tested backups for production |
-| Minimal FNOL fields | Insufficient claim handling context | Add cause, location, contact, photos, and coverage checks in the claims roadmap |
-
-## 13. Requirements Traceability
-
-| BRD requirement | Design response |
-|---|---|
-| BR-01–BR-03 | §4.1 rating inputs, formula, version, and `POST /quotes` |
-| BR-04–BR-05 | §4.1 age eligibility and deterministic versioned calculation |
-| BR-06–BR-09 | §4.2 policy rules, unique quote binding, §6 policy API |
-| BR-10–BR-16 | §4.3 FNOL rules, §6 claim API, transactional claim service |
-| BR-17–BR-19 | `GET /claims/{claim_id}`, claim lifecycle in §4.5, 404 contract in §6 |
-| BR-20–BR-21 | §6.1 stable errors, service-layer validation, transaction rollback |
-| BR-22 | §1 UI decision and browser component in §3.2 |
-| BR-23–BR-24 | §5 relational constraints, foreign keys, indexes, and persistence policy |
-| BR-25 | UTC timestamps, request IDs, and structured logs in §9.2 |
-| BR-26 | §7 local security boundary and production security gates |
-| BR-27 | deterministic services, explicit failure handling, and §10 test baseline |
-| BR-28 | versioned rating table, explicit enums, and modular domain services |
-
-## 14. Implementation Acceptance Boundary
-
-This TSD is complete when a developer can create the three models, implement the three domain services, expose the five endpoint groups, run the local app from an empty database, and execute the five mandatory tests without external systems. Code, standalone test plans, and user-story artifacts are intentionally not generated by this architecture document; they are implementation work downstream of this TSD.
+**End of TSD**
