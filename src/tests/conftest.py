@@ -1,6 +1,9 @@
 """
-Pytest fixtures and test configuration for Payment Gateway Integration Service.
+Shared test fixtures for pytest suite.
 """
 import pytest
 
-# TODO: Add fixtures for app, DB, config, etc.
+@pytest.fixture(scope="session")
+def test_app():
+    # TODO: create test app instance
+    pass
