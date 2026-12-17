@@ -1,576 +1,615 @@
-# Technical Specification Document — Cyber Liability Insurance Web Application
+# Technical Specification Document — Workers' Compensation Insurance Management Web Application
 
 **Date:** 2026-12-17  
 **Version:** 1.0  
-**Status:** Draft for implementation  
-**Architecture mode:** STANDARD (a transactional SPA/API, seven business capabilities, one relational store, and no external integrations)
+**Status:** Draft for architecture baseline  
+**Architecture mode:** DEEP
 
 ## 1. Document Approach
 
 ### 1.1 Project profile
 
-- **Archetype:** transactional insurance workflow web application with operational reporting.
-- **Interaction style:** browser SPA calling synchronous JSON REST endpoints; no asynchronous broker, scheduled integration, or external system.
-- **Functional scope:** applicant and cyber-risk intake, eligibility and quotes, policy issuance/maintenance, FNOL and claims, reporting, and record integrity.
-- **Data profile:** relational transactional records with sensitive insurance and claim data; SQLite is the mandated persistence technology.
-- **Security/compliance:** authentication is explicitly absent; therefore the system is suitable only for a controlled environment until compensating controls and jurisdictional requirements are approved.
+- Regulated transactional web application covering FNOL, claims investigation, benefits, reserves, payments, disputes, settlement, and closure.
+- Multi-role workflow platform with synchronous REST APIs and asynchronous event-driven work orchestration.
+- Sensitive personal, medical, financial, policy, and regulatory records requiring least privilege, immutable audit evidence, retention, and legal hold.
+- External integration hub for policy sources, medical providers, finance/payment systems, identity, notifications, and regulators.
+- Initial sizing assumption: 2,000 concurrent users, 25 requests/second sustained, 75 requests/second peak, 2 million claims over seven years, and 250 GB/year of documents.
 
-### 1.2 Mode and tailoring
+### 1.2 Mode and technology basis
 
-The design uses STANDARD depth because the system has more than three meaningful modules and several related workflows, but no external integrations, distributed deployment, or regulated requirements have been specified.
+DEEP mode is selected because the system is regulated, handles money and medical data, includes at least seven bounded modules and six integration boundaries, and requires quantified resilience and audit controls. Azure managed services are used because no contrary technology constraint was supplied. The application runtime is Python/FastAPI, the browser is React, transactional data uses PostgreSQL, immutable/audit and reporting projections use Cosmos DB, documents use Blob Storage, asynchronous workflows use Service Bus, and identity uses Microsoft Entra ID.
 
-| Topic | Decision | Signal and treatment |
+### 1.3 Tailoring decisions
+
+| Topic | Decision | Signal |
 |---|---|---|
-| Architecture and components | Included | FastAPI, SPA, domain modules, repositories, SQLite. |
-| Runtime flows and state lifecycles | Included | Quote-to-policy and FNOL-to-claim are multi-step workflows. |
-| Data design | Included | Applicant, assessment, quote, policy, claim and history records are central. |
-| REST contracts | Included | Browser/API boundary is synchronous HTTP JSON. |
-| Security and data protection | Included, risk-focused | Sensitive data exists, but no authentication is allowed by the request. |
-| Deployment and resilience | Included | Single-process deployment and SQLite backup behavior must be explicit. |
-| Event/messaging design | Omitted | No asynchronous requirement or broker is in scope. |
-| External integrations | Omitted | User explicitly requires none. |
-| Multi-tenancy, payments, localization, migration | Omitted | No requirement or source system was provided. |
+| Claims lifecycle and state model | Included, exhaustive | BR-3.x, BR-4.x, BR-5.x, Section 7 |
+| Money movement and authority | Included, exhaustive | BR-5.1.x, OQ-10 |
+| Medical privacy and compliance | Included, exhaustive | COMP-03, NFR-SEC-01 |
+| Events and messaging | Included | Event-driven workflow and integration dependencies |
+| Migration/cutover | Limited to a controlled import boundary | BRD states no legacy source was identified; OQ-17 remains open |
+| Mobile-native design | Omitted | BRD scope is web application; A-01 |
+| AI/ML | Omitted | No AI requirement |
 
-### 1.3 Technology stack
-
-| Layer | Choice | Rationale |
-|---|---|---|
-| Frontend | Single-page HTML, CSS, and browser JavaScript | Directly mandated; no frontend framework or build dependency is required. |
-| API/runtime | Python 3.11+ and FastAPI with Pydantic models | Mandated stack; provides typed validation and OpenAPI documentation. |
-| Persistence | SQLite 3 with foreign keys and WAL mode | Mandated, ACID transactional storage suitable for the assumed controlled initial scale. |
-| Database access | Python `sqlite3` with repository layer and parameterized SQL | Minimizes dependencies and makes schema/index behavior explicit. |
-| Testing/tooling | `pytest`, FastAPI `TestClient`, Ruff, mypy | Lightweight quality gates compatible with the stack. |
-| Packaging | `pyproject.toml`, virtual environment, Uvicorn | Reproducible local and single-host execution. |
-
-### 1.4 Assumptions
-
-- **A-01:** Initial operation is a single controlled deployment with up to 25 concurrent browser users, one application writer process, and one SQLite file.
-- **A-02:** Currency is a single business currency; monetary values are stored as integer minor units (for example, cents), never floating point.
-- **A-03:** The initial rating engine records underwriting-provided premium and eligibility inputs; no actuarial formula was supplied.
-- **A-04:** Dates are ISO-8601 calendar dates and timestamps are UTC ISO-8601 values.
-- **A-05:** The unauthenticated application is not internet-facing. Network restriction, host access control, and operational acceptance are mandatory compensating controls.
-- **A-06:** SQLite backups are copied to protected local storage at least every 15 minutes while the application is running; restore is validated daily in a non-production directory.
-
-## 2. Purpose, Scope, and Key Decisions
+## 2. Purpose, Scope, and Architectural Principles
 
 ### 2.1 Purpose
 
-Provide a self-contained browser application for recording and managing the cyber liability insurance lifecycle from applicant intake through quote, policy issuance, FNOL, claim examination, and operational reporting.
+Provide a secure, auditable system of record and workflow platform for workers' compensation operations from FNOL through closure. The design directly addresses BR-1.1.1 through BR-8.1.4, COMP-01 through COMP-05, and NFR-PERF-01, NFR-SEC-01, NFR-AVAIL-01, NFR-COMP-01, NFR-UX-01, NFR-AUD-01, and NFR-DATA-01.
 
 ### 2.2 In scope
 
-Applicant and organization records; cyber-risk assessments; eligibility decisions; quotes; quote acceptance/rejection; quote-to-policy conversion; policy search and maintenance; claim registration and unique claim numbering; assignment, examination, coverage matching, financial/status updates; operational reports; validation, referential integrity, and change history.
+Party/employer/provider records; policies, coverage and endorsements; FNOL; assignment; investigation; medical evidence; benefits; reserves; payments; disputes; settlement; documents; communications; audit; operational/financial/regulatory reports; configurable workflow and access administration; and external integration adapters.
 
 ### 2.3 Out of scope
 
-Authentication and authorization, external integrations, payments, notifications, external underwriting/fraud data, multi-region deployment, multi-language/currency support, mobile apps, and jurisdiction-specific compliance certification.
+Jurisdiction-specific legal interpretation, medical diagnosis, underwriting methodology, mobile-native apps, call-center tooling, and legacy migration execution. Jurisdiction rules are represented through versioned configuration, not hard-coded legal advice.
 
-### 2.4 Key decisions
+### 2.4 Architectural principles
 
-| Decision | Choice | Rationale | ADR |
-|---|---|---|---|
-| Application shape | Modular monolith | Shared transactions and small mandated deployment are more reliable than premature microservices. | ADR-001 |
-| API contract | Versioned REST JSON under `/api/v1` | Fits a browser SPA and provides clear resource boundaries. | ADR-002 |
-| Persistence | SQLite with normalized schema, FK enforcement, WAL | Meets the constrained initial scale while preserving transactional integrity. | ADR-003 |
-| Authentication posture | No auth implementation; controlled-network compensating controls | Explicit user constraint; must not be misrepresented as secure public access. | ADR-004 |
-| Money representation | Integer minor units | Avoids floating-point rounding errors. | ADR-005 |
-| Deployment | One Uvicorn process behind a local/reverse-proxy boundary | Avoids SQLite multi-writer contention and keeps operations simple. | ADR-006 |
+1. **Domain ownership:** each business module owns its write model; cross-module reads use APIs or projections, never shared table writes.
+2. **Evidence first:** every material decision, authority check, financial mutation, access event, and external submission produces an auditable event.
+3. **Privacy by design:** medical and personal data is isolated by classification and authorization context.
+4. **Reliable integration:** external calls are idempotent, timeout-bounded, retried with backoff, and recoverable through queues and dead-letter handling.
+5. **Configurable jurisdiction:** deadlines, forms, authority thresholds, benefits, licensing rules, and reporting definitions are effective-dated configuration approved by compliance.
 
-## 3. System Architecture
+### 2.5 Assumptions
+
+- **A-01:** Web is the initial supported channel; responsive React supports desktop and tablet browsers.
+- **A-02:** One insurer operating organization is the initial tenant; tenant identifiers are nevertheless retained to allow future tenancy.
+- **A-03:** Initial production deployment uses one primary Azure region with paired-region backup; regulated data residency is validated per jurisdiction before go-live.
+- **A-04:** External policy, finance, medical, identity, communication, and regulatory systems expose APIs or managed file/webhook interfaces; adapters isolate their differences.
+- **A-05:** Initial targets are 99.95% monthly availability for core claims APIs, p95 read/write latency below 300 ms excluding external calls, p99 below 750 ms, and RPO 15 minutes/RTO 60 minutes.
+- **A-06:** Seven-year operational record retention and ten-year immutable audit retention are design baselines until OQ-09/OQ-11 are resolved.
+
+## 3. Architecture Overview
 
 ### 3.1 Logical architecture
 
 ```mermaid
 flowchart LR
-    browser["Single-page HTML and JavaScript"]
-    subgraph app["FastAPI Application"]
-        api["REST API routes"]
-        domain["Domain services and business rules"]
-        repo["Repository and transaction layer"]
-        reports["Reporting queries"]
+    subgraph edge["Web Experience"]
+        web["React Web Application"]
+        apim["Azure API Management"]
     end
-    db[("SQLite database")]
-    files["Static asset delivery"]
-    browser -->|"HTTPS or local HTTP JSON"| api
-    api -->|"in-process calls"| domain
-    api -->|"report requests"| reports
-    domain -->|"repository calls"| repo
-    reports -->|"read-only SQL"| repo
-    repo -->|"SQLite transactions"| db
-    api -->|"static files"| files
+    subgraph app["Application Services"]
+        identity["Identity and Access"]
+        party["Party and Policy Service"]
+        claims["Claims Lifecycle Service"]
+        finance["Benefits and Payments Service"]
+        records["Documents and Audit Service"]
+        reports["Reporting and Compliance Service"]
+        workflow["Workflow and Rules Service"]
+    end
+    subgraph data["Managed Data"]
+        pg[/"(#quot;#quot;Azure Database for PostgreSQL#quot;#quot;)"/]
+        cosmos[/"(#quot;#quot;Azure Cosmos DB#quot;#quot;)"/]
+        blob[/"(#quot;#quot;Blob Storage#quot;#quot;)"/]
+        redis[/"(#quot;#quot;Azure Cache for Redis#quot;#quot;)"/]
+        bus[/"(#quot;#quot;Azure Service Bus#quot;#quot;)"/]
+    end
+    subgraph external["External Systems"]
+        financeExt(("Finance and Payment System"))
+        medical(("Medical Providers"))
+        regulator(("Regulatory Authorities"))
+        comms(("Notification Provider"))
+    end
+    web --> apim
+    apim --> identity
+    apim --> party
+    apim --> claims
+    apim --> finance
+    apim --> records
+    apim --> reports
+    party --> pg
+    claims --> pg
+    finance --> pg
+    records --> blob
+    records --> cosmos
+    reports --> cosmos
+    workflow --> bus
+    claims -.->|"events"| bus
+    finance -.->|"events"| bus
+    bus --> workflow
+    party --> redis
+    claims --> medical
+    finance --> financeExt
+    claims --> comms
+    reports --> regulator
 ```
 
-### 3.2 Components
+### 3.2 Component responsibilities
 
-| Component | Responsibility | Boundary |
+| Component | Responsibility | Availability boundary |
 |---|---|---|
-| Static SPA | Navigation, forms, validation hints, fetch calls, tables, error display. | Never contains authoritative business rules or database access. |
-| API routes | Parse HTTP requests, validate Pydantic DTOs, map exceptions to status codes, emit correlation IDs. | Thin adapters; no SQL or workflow branching beyond dispatch. |
-| Intake module | Applicant and cyber-risk assessment CRUD and completeness checks. | Owns applicant/assessment invariants. |
-| Quote module | Eligibility decisions, quote lifecycle, acceptance/rejection, monetary validation. | Reads intake records; creates quotes and history atomically. |
-| Policy module | Converts eligible accepted quotes and maintains policy terms/status. | Reads quote; enforces one policy per quote. |
-| Claims module | FNOL, claim number generation, coverage/date checks, assignment, examination, status and financial data. | Reads policy; rejects invalid coverage associations. |
-| Reporting module | Parameterized aggregate/read-only queries for status, workload, associations, and losses. | No mutation and no unbounded arbitrary SQL. |
-| Repository/transaction layer | Connection lifecycle, migrations, parameterized SQL, transactions, optimistic version checks. | Only layer that accesses SQLite. |
+| React web application | Role-specific case workspaces, forms, evidence views, reports, accessibility | Stateless browser assets |
+| API Management | TLS termination, OAuth validation, quotas, version routing, correlation IDs | Regional gateway |
+| Identity and Access | Entra ID integration, application roles, claims, access decisions, privileged access hooks | Entra dependency; cached authorization only for 5 minutes |
+| Party and Policy | Employers, parties, providers, policy versions, coverage and effective dates | Transactional |
+| Claims Lifecycle | FNOL, assignment, investigation, evaluation, state transitions | Transactional |
+| Benefits and Payments | Benefits, reserves, authority, payment intents, reconciliation, settlement | Transactional plus async adapters |
+| Documents and Audit | Blob object lifecycle, classification, versioning, audit append path, legal hold | Durable evidence path |
+| Workflow and Rules | Assignment queues, deadlines, escalations, configurable jurisdiction rules | Queue-driven |
+| Reporting and Compliance | Read projections, operational/financial/regulatory reports and filing evidence | Read-optimized; stale data is disclosed |
 
-### 3.3 Cross-cutting rules
+### 3.3 Key technology choices
 
-- Every request receives an `X-Correlation-ID` (client-supplied valid UUID or server-generated UUID); it is returned in the response and written to logs.
-- Pydantic validates shape and types; domain services validate cross-record rules and state transitions.
-- All writes use one explicit SQLite transaction; failed validation performs no partial write.
-- API responses use ISO-8601 dates/timestamps and integer minor-unit money fields.
-- Database identifiers are opaque UUIDs; claim numbers are human-readable unique values such as `CLM-20261217-000001`.
+| Concern | Choice | Rationale and trade-off |
+|---|---|---|
+| Runtime | FastAPI async services on Azure Container Apps | Fast delivery, OpenAPI, stateless scaling; requires disciplined async I/O and service boundaries |
+| Transactional store | Azure Database for PostgreSQL Flexible Server, zone redundant | ACID transactions for claim, policy, authority, and payment records; less flexible global write scale than NoSQL |
+| Evidence/projections | Cosmos DB SQL API, session consistency | Scales audit/projection workloads and provides change feed; cross-document transactions are limited to a partition |
+| Documents | Azure Blob Storage with immutable policy/versioning | Economical large-object retention and legal hold; metadata consistency is maintained in PostgreSQL/Cosmos |
+| Messaging | Azure Service Bus Premium topics/queues | Ordered sessions, duplicate detection, DLQ and managed enterprise messaging; throughput cost is higher than a basic queue |
+| Cache | Azure Cache for Redis | Reduces repeated policy/reference reads; never stores authoritative medical or payment decisions |
+| Identity | Microsoft Entra ID + app roles | Enterprise SSO, conditional access, lifecycle integration; external claimant federation needs separate validation |
+| IaC/CI | Terraform and GitHub Actions with OIDC | Repeatable environments and no long-lived cloud secrets; requires state protection and pipeline governance |
 
-### 3.4 Runtime flow: quote creation
+### 3.4 Key decisions
+
+| Decision | Choice | ADR |
+|---|---|---|
+| Domain decomposition | Claims, policy, finance, records, workflow, reporting bounded modules | ADR-001 |
+| Transactional consistency | PostgreSQL per service schema with ACID local transactions | ADR-002 |
+| Async reliability | Service Bus with outbox/inbox and DLQ | ADR-003 |
+| Sensitive evidence | Blob immutable storage plus Cosmos audit projection | ADR-004 |
+| Identity and authorization | Entra ID, app roles, policy-based authorization | ADR-005 |
+| Runtime | Container Apps for stateless APIs and Functions for workers | ADR-006 |
+
+## 4. Domain Modules and State
+
+| Module | Core capabilities | Primary BRD coverage |
+|---|---|---|
+| Party and Employer | Party lifecycle, employer classifications, provider credentials, adjuster qualification | BR-1.x |
+| Policy and Coverage | Policy versions, endorsements, coverage match, payroll and premium references | BR-2.x |
+| Claims Lifecycle | FNOL, duplicate detection, assignment, investigation, evaluation, closure | BR-3.x, BR-4.x |
+| Benefits and Payments | Benefits, reserves, approvals, payment intents, settlement, reconciliation | BR-5.x |
+| Records and Communications | Evidence, document versions, communications, legal hold, audit | BR-6.x |
+| Workflow and Rules | Work queues, deadlines, escalation, authority and jurisdiction configuration | BR-3.2, BR-5.2, BR-8.1 |
+| Reporting and Compliance | Projections, reports, regulatory filing evidence and exports | BR-7.x |
+| Administration and Access | Users, roles, organization scope, reference data, configuration audit | BR-8.1 |
+
+### 4.1 Claim state machine
+
+`Reported → Acknowledged → Assigned → Investigation Open → Evaluation Ready → Accepted | Denied | Further Review → Ongoing Benefits | Disputed → Resolved/Settled → Closed`.
+
+Transitions are command-authorized, optimistic-concurrency checked, and recorded with actor, reason, timestamp, prior state, new state, and evidence references. Closure requires zero unresolved mandatory obligations, financial reconciliation, required documents, and an authorized approver. Legal hold blocks disposition and may block closure depending on configuration.
+
+### 4.2 Runtime flow: FNOL through payment
 
 ```mermaid
 sequenceDiagram
-    participant U as Browser User
-    participant F as FastAPI API
-    participant D as Domain Service
-    participant R as SQLite Repository
-    U->>F: POST /api/v1/quotes
-    F->>D: Validate applicant, risk, coverage and pricing
-    D->>R: Read applicant and assessment
-    R-->>D: Related records
-    D->>R: Insert quote and status history
-    R-->>D: Committed quote
-    D-->>F: Quote response
-    F-->>U: 201 Created
-    alt Validation or business rule failure
-        F-->>U: 400 or 409 problem response
-    end
+    participant U as Authorized User
+    participant A as API Management
+    participant C as Claims Service
+    participant P as Policy Service
+    participant W as Workflow Service
+    participant R as Records Service
+    participant B as Service Bus
+    participant F as Finance Service
+    U->>A: Submit FNOL
+    A->>C: Validate and create claim
+    C->>P: Match policy by employer and incident date
+    P-->>C: Candidate coverage and conflicts
+    C->>R: Store FNOL and evidence metadata
+    C-->>B: ClaimReported event
+    B->>W: Create assignment work item
+    W-->>C: Assignment command
+    C-->>U: Claim identifier and status
+    C->>R: Record acknowledgment activity
+    C-->>B: EvaluationAccepted event
+    B->>F: Create reserve and payment work item
+    F->>F: Enforce authority and idempotency
+    F-->>B: PaymentStatusChanged event
+    B->>R: Append financial audit event
 ```
-
-### 3.5 Runtime flow: claim registration
-
-1. API validates policy ID, loss/report dates, loss type, cause, description, and non-negative estimated loss.
-2. Claims service loads the policy inside the write transaction.
-3. It verifies policy status is active and loss date is within the policy period.
-4. It generates a claim ID and claim number, inserts the claim and initial history row, and commits.
-5. A coverage mismatch is recorded as `UNDER_REVIEW`; an invalid policy/date returns `409 Conflict` and creates no claim.
-
-### 3.6 Lifecycle states
-
-| Aggregate | States | Allowed transitions |
-|---|---|---|
-| Quote | `DRAFT`, `READY`, `ACCEPTED`, `REJECTED`, `EXPIRED`, `CONVERTED` | Draft→Ready; Ready→Accepted/Rejected/Expired; Accepted→Converted. Updates to terms are blocked after Accepted. |
-| Policy | `ACTIVE`, `SUSPENDED`, `EXPIRED`, `CANCELLED`, `CLOSED` | Active→Suspended/Expired/Cancelled/Closed; Suspended→Active/Cancelled; terminal states cannot be reactivated without a new policy decision. |
-| Claim | `FNOL`, `ASSIGNED`, `UNDER_REVIEW`, `ADJUDICATION_READY`, `APPROVED`, `DECLINED`, `CLOSED` | FNOL→Assigned/Under Review; Assigned→Under Review; Under Review→Adjudication Ready/Declined; Adjudication Ready→Approved/Declined; Approved/Declined→Closed. |
-
-## 4. Domain Rules and Validation
-
-| Rule | Implementation |
-|---|---|
-| Required intake | Applicant organization name and contact email are required; risk assessment must contain a non-empty JSON response object and `COMPLETED` status before quote `READY`. |
-| Quote readiness | Coverage type, positive limits, non-negative deductible, positive premium, and valid period are required. `period_end >= period_start`. |
-| Quote conversion | Only `ACCEPTED` quotes convert; a unique database constraint prevents a second policy for the same quote. |
-| Policy coverage | Claim loss date must satisfy `period_start <= loss_date <= period_end`, and status must be `ACTIVE`. |
-| Claim amount | Estimated loss is integer minor units `>= 0`; all financial updates reject negative values. |
-| State transitions | A transition matrix is checked before update; invalid transitions return `409 Conflict`. |
-| Concurrency | Mutable records include `row_version`; update requests include the version read by the browser. Mismatch returns `409 Conflict` with reload guidance. |
-| Referential integrity | SQLite foreign keys are enabled on every connection; dependent records cannot reference missing parents. |
-| Deletion | Business aggregates are soft-retired through status/history; physical deletion is disabled for policy and claim records. |
 
 ## 5. Data Design
 
-### 5.1 Relational model
+### 5.1 Transactional model
 
-```mermaid
-erDiagram
-    APPLICANT ||--o{ CYBER_RISK_ASSESSMENT : has
-    APPLICANT ||--o{ QUOTE : requests
-    CYBER_RISK_ASSESSMENT ||--o{ QUOTE : informs
-    QUOTE ||--o| POLICY : converts_to
-    APPLICANT ||--o{ POLICY : owns
-    POLICY ||--o{ CLAIM : covers
-    CLAIM ||--o{ CLAIM_ASSIGNMENT : receives
-    CLAIM ||--o| CLAIM_EXAMINATION : has
-    APPLICANT {
-        string applicant_id PK
-        string organization_name
-        string contact_email
-        datetime created_at
-    }
-    QUOTE {
-        string quote_id PK
-        string applicant_id FK
-        string status
-        decimal premium
-        date valid_from
-        date valid_to
-    }
-    POLICY {
-        string policy_id PK
-        string quote_id FK
-        string status
-        decimal premium
-        date period_start
-        date period_end
-    }
-    CLAIM {
-        string claim_id PK
-        string policy_id FK
-        string claim_number UK
-        string status
-        decimal estimated_loss
-    }
-```
+PostgreSQL is divided into schemas owned by the bounded modules: `party`, `policy`, `claims`, `finance`, and `admin`. Services may read another module only through a versioned API or replicated projection. UUIDv7 identifiers, UTC timestamps, soft deletion, `version` optimistic-concurrency columns, and `created_by`/`updated_by` fields are mandatory. Monetary amounts use `numeric(19,4)` with ISO currency; no floating-point money values are permitted.
 
-### 5.2 Tables and constraints
-
-| Table | Key columns and constraints | Indexes |
+| Aggregate | Key fields | Constraints and indexes |
 |---|---|---|
-| `applicant` | `applicant_id TEXT PK`; organization name, contact fields, timestamps, `row_version INTEGER NOT NULL`. | `organization_name`; normalized contact email. |
-| `cyber_risk_assessment` | `assessment_id TEXT PK`; applicant FK; `responses_json TEXT`; status; assessment date; row version. | `(applicant_id, status)`. |
-| `eligibility_decision` | decision ID; applicant and assessment FKs; outcome, rationale, decision date. | `(applicant_id, decision_date DESC)`. |
-| `quote` | quote ID PK; applicant/assessment FKs; terms; `premium_minor INTEGER`; status; period; row version. | `(applicant_id, status)`; `(status, created_at)`. |
-| `policy` | policy ID PK; quote FK `UNIQUE`; applicant FK; terms; status; period; row version. | `(applicant_id, status)`; `(status, period_start, period_end)`. |
-| `claim` | claim ID PK; policy FK; claim number `UNIQUE`; loss/report facts; `estimated_loss_minor`; status/financial status; row version. | `(policy_id, status)`; `(status, created_at)`; `loss_date`. |
-| `claim_assignment` | assignment ID PK; claim FK; adjuster reference; assignment date; active flag. | `(claim_id, active)`; `(adjuster_ref, assignment_date)`. |
-| `claim_examination` | examination ID PK; claim FK `UNIQUE`; findings, coverage match, loss summary, decision. | `coverage_match`. |
-| `status_history` | history ID PK; aggregate type/id; prior/new status; rationale; changed timestamp; correlation ID. | `(aggregate_type, aggregate_id, changed_at)`. |
-| `audit_event` | event ID PK; aggregate, operation, changed fields JSON, correlation ID, timestamp. | `(aggregate_type, aggregate_id, created_at)`. |
+| Employer/Party | party_id, tenant_id, type, legal_name, status | Unique `(tenant_id, normalized_legal_name)`; GIN search index for approved searchable attributes |
+| Policy | policy_id, employer_id, policy_number, effective dates, jurisdiction | Unique `(tenant_id, policy_number, version)`; index `(employer_id, effective_from, effective_to)` |
+| Claim | claim_id, tenant_id, employer_id, claimant_id, incident_at, status, policy_id | Index `(tenant_id, status, assigned_to)` and `(tenant_id, incident_at)`; unique external FNOL idempotency key |
+| Investigation | investigation_id, claim_id, activity_type, occurred_at | Index `(claim_id, occurred_at desc)` |
+| Benefit/Reserve | benefit_id/reserve_id, claim_id, category, amount, status | Index `(claim_id, status)`; append-only reserve history |
+| Payment | payment_id, claim_id, idempotency_key, payee, amount, status | Unique `(tenant_id, idempotency_key)`; index `(status, next_action_at)` |
+| Workflow item | work_item_id, claim_id, queue, assignee, due_at, state | Index `(queue, state, due_at)`; lease/version for competing workers |
 
-SQLite DDL shall enable `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, and `PRAGMA synchronous = NORMAL` for each connection. Schema migrations are numbered SQL files under `migrations/`; startup applies only forward migrations within a transaction and fails fast if a migration cannot be applied.
+### 5.2 Cosmos DB design
 
-### 5.3 Data handling
+Cosmos stores audit events, reporting projections, regulatory filing snapshots, and integration processing records. Partition key is `/tenantId` for the initial single-tenant deployment with a planned hierarchical key `/tenantId,/aggregateId` when any tenant partition exceeds 20 GB. Session consistency is selected: a user sees its own writes while asynchronous reports may lag by up to five minutes.
 
-- Store monetary amounts as `INTEGER` minor units with a documented currency code at application configuration level.
-- Store risk responses, findings, and loss summaries as validated JSON text; limit each JSON document to 256 KiB and reject larger payloads.
-- Do not log request bodies, contact details, risk responses, descriptions, or financial amounts. Logs contain IDs, operation, status, duration, and correlation ID.
-- Use soft-retirement/status changes for policy and claim records. A 7-year retention assumption applies to operational and audit records until the business supplies a jurisdiction-specific period.
-- Backup the SQLite file using a consistent backup API or application pause/checkpoint, not a blind copy during an active write.
+- Audit container: partition `/tenantId`, TTL disabled by default, immutable application policy, analytical store disabled, query indexes on `aggregateType`, `aggregateId`, `occurredAt`, `actorId`; exclude large `before`/`after` blobs from indexes.
+- Projection container: partition `/tenantId`, TTL 30 days for transient integration projections and seven years for report facts; composite indexes on `(status, occurredAt)` and `(jurisdiction, status)`.
+- Integration inbox: partition `/tenantId`, unique key `/messageId`, TTL 30 days after completion; duplicate detection is enforced in both Service Bus and the inbox.
+- Baseline capacity: 4,000 RU/s autoscale per production account, max 20,000 RU/s, with alert at 70% normalized RU and partition hotness over 2x median.
 
-## 6. REST API Contract
+### 5.3 Documents and retention
 
-Base path: `/api/v1`. Content type: `application/json`. OpenAPI is generated by FastAPI at `/openapi.json`; interactive documentation is disabled in the controlled deployment unless explicitly enabled for development.
+Blob containers are separated by classification: `claim-evidence`, `medical-restricted`, `financial`, and `regulatory`. Private endpoints, customer-managed encryption keys, versioning, soft delete, and immutable retention policies are enabled. Malware scanning occurs before a document becomes available to users. Metadata includes tenant, aggregate, classification, source, authorization status, hash, version, and retention/legal-hold state. Seven-year baseline business retention and ten-year audit retention are assumptions A-06; legal/compliance configuration overrides them.
 
-| Method and path | Purpose | Success | Main errors |
-|---|---|---|---|
-| `POST /applicants` | Create applicant | `201` applicant | `400`, `409` |
-| `GET /applicants/{id}` | Read applicant and latest assessment summary | `200` | `404` |
-| `PUT /applicants/{id}` | Update applicant with `row_version` | `200` | `400`, `404`, `409` |
-| `POST /applicants/{id}/risk-assessments` | Create/update risk assessment | `201`/`200` | `400`, `404`, `409` |
-| `POST /quotes` | Create eligibility-backed quote | `201` quote | `400`, `404`, `409` |
-| `GET /quotes/{id}` | Read quote | `200` | `404` |
-| `PATCH /quotes/{id}/status` | Apply quote transition | `200` | `400`, `404`, `409` |
-| `POST /quotes/{id}/accept` | Accept quote | `200` | `409` |
-| `POST /quotes/{id}/convert-policy` | Convert accepted quote | `201` policy | `409` |
-| `GET /policies` | Filter by applicant, status, policy number, period | `200` paged list | `400` |
-| `GET /policies/{id}` | Read policy and claim summary | `200` | `404` |
-| `PATCH /policies/{id}` | Update permitted terms/status | `200` | `400`, `404`, `409` |
-| `POST /policies/{id}/claims` | Register FNOL | `201` claim | `400`, `404`, `409` |
-| `GET /claims` | Filter by status, policy, adjuster, loss date | `200` paged list | `400` |
-| `GET /claims/{id}` | Read claim, assignment, examination | `200` | `404` |
-| `PATCH /claims/{id}` | Update claim status/details | `200` | `400`, `404`, `409` |
-| `PUT /claims/{id}/assignment` | Assign/reassign adjuster reference | `200` | `400`, `404`, `409` |
-| `PUT /claims/{id}/examination` | Upsert examination and coverage outcome | `200` | `400`, `404`, `409` |
-| `GET /reports/claims` | Claim status and financial summary | `200` report | `400` |
-| `GET /reports/adjusters` | Assignment/workload metrics | `200` report | `400` |
-| `GET /reports/policy-claims` | Policy-claim association report | `200` report | `400` |
-| `GET /health/live` | Process liveness | `200` | `503` |
-| `GET /health/ready` | Database readiness | `200` | `503` |
+### 5.4 Audit event contract
 
-### 6.1 Request/response conventions
-
-- List endpoints use `limit` 1–100 (default 25) and opaque `offset` integer pagination for the initial single-store deployment.
-- Error shape: `{ "type": "https://example.invalid/problems/validation", "title": "Validation failed", "status": 400, "detail": "...", "instance": "/api/v1/...", "correlation_id": "...", "field_errors": [{"field":"...","message":"..."}] }`.
-- `400` means malformed or invalid input; `404` missing resource; `409` state, uniqueness, or version conflict; `413` oversized JSON; `500` unexpected error without internal details.
-- `PUT`/`PATCH` responses include `row_version` and `updated_at`; clients must send the version for mutable aggregates.
-- No authentication header is required or interpreted. The deployment boundary must restrict access instead.
-
-### 6.2 Frontend behavior
-
-The SPA has views for Intake, Quotes, Policies, Claims, and Reports. It uses `fetch` with a 10-second abort timeout, renders server validation errors beside fields, disables submit buttons during requests, and displays correlation IDs for failures. It never stores sensitive records in `localStorage`; unsaved form state is memory-only and cleared after successful submission.
-
-## 7. Technology and Repository Layout
-
-```text
-app/
-  main.py                 # FastAPI app and static mount
-  api/                    # routers and DTOs
-  domain/                 # workflow services, state machines, exceptions
-  repositories/           # SQLite connection, migrations, repositories
-  reporting/              # bounded aggregate queries
-  middleware/             # correlation ID, request timing, error mapping
-  static/                 # index.html, app.js, styles.css
-migrations/               # 001_initial.sql and forward migrations
-scripts/                  # backup and restore verification commands
- tests/                   # API, domain, repository, and browser-contract tests
-pyproject.toml
-README.md
+```json
+{
+  "eventId": "uuidv7",
+  "tenantId": "tenant-001",
+  "occurredAt": "2026-12-17T12:00:00Z",
+  "actor": {"subjectId": "entra-subject", "role": "adjuster"},
+  "action": "ClaimEvaluationRecorded",
+  "aggregate": {"type": "claim", "id": "claim-id", "version": 8},
+  "classification": "restricted",
+  "reason": "Coverage evidence reviewed",
+  "correlationId": "uuid",
+  "dataHash": "sha256"
+}
 ```
 
-Dependencies are pinned by lock/export process. Runtime dependencies are FastAPI, Uvicorn, and Pydantic; development dependencies are pytest, httpx, Ruff, mypy, and coverage tooling.
+## 6. APIs, Events, and Integrations
 
-## 8. Security and Data Protection
+### 6.1 REST API conventions
 
-### 8.1 Explicit unauthenticated posture
+All APIs are `/api/v1`, JSON over HTTPS, OAuth2 bearer tokens, `Idempotency-Key` for commands, `If-Match` for updates, and W3C `traceparent`. Errors use RFC 9457 Problem Details with `type`, `title`, `status`, `code`, `detail`, `correlationId`, and field errors. Default page size is 50, maximum 200. API Management applies 120 requests/minute/user and 2,000 requests/minute/service quotas.
 
-The application implements no login, session, role, or authorization mechanism, as required. This is a material security limitation, not an implicit anonymous-public design. Before use with real personal, policy, or claim data, place the application behind a private network/VPN or host firewall, restrict inbound source addresses, restrict filesystem permissions to the service account, and obtain written risk acceptance. This does not provide user-level accountability; the `actor_ref` field may be supplied by the controlled operating procedure but is not trusted identity.
-
-### 8.2 Application controls
-
-- Validate all input with Pydantic and domain allow-lists; use parameterized SQL exclusively.
-- Escape text on render; use DOM text APIs rather than injecting untrusted HTML.
-- Apply a strict Content Security Policy: `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`.
-- Send `X-Content-Type-Options: nosniff`, `Content-Security-Policy`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on record responses.
-- Limit request body to 1 MiB, JSON nested depth to 10, and report page size to 100 rows.
-- Do not expose SQLite, migration files, `.env`, source maps, or debug tracebacks through static serving.
-- Disable FastAPI debug mode and interactive docs in controlled environments.
-- Use HTTPS at the reverse-proxy boundary when traffic leaves localhost; set HSTS only when HTTPS is guaranteed.
-- Keep secrets out of the application because no external credentials are required; store host/service configuration in environment variables with file permissions `0600`.
-
-### 8.3 Privacy and audit
-
-Contact, organization, risk, claim description, and financial fields are confidential. Audit events record operation, aggregate ID, changed-field names (not old/new sensitive values), actor reference if supplied, correlation ID, and UTC timestamp. Access logs exclude query values that may contain identifiers. Audit records are append-only at application level; filesystem permissions protect the database file. A future authenticated deployment must add real actor identity and role enforcement before internet exposure.
-
-## 9. Non-Functional Requirements, Deployment, and Resilience
-
-### 9.1 Quantified targets
-
-| ID | Target | Design mechanism | Verification |
+| Method/path | Purpose | Required roles | Success and key errors |
 |---|---|---|---|
-| NFR-PERF-01 | `p95 <= 300 ms` and `p99 <= 750 ms` for CRUD APIs at 10 requests/second and 25 concurrent users; reports `p95 <= 1,500 ms` for up to 10,000 source rows. | Indexed queries, bounded pages, one local SQLite transaction, no network integrations. | Load test with 25 virtual users and seeded 100k aggregate rows. |
-| NFR-SEC-01 | Zero unauthenticated internet exposure; 100% SQL parameterization; 0 sensitive values in application logs in test scans. | Network allow-list, secure headers, input validation, log redaction, CSP. | Deployment inspection, SAST/dependency scan, log redaction tests. |
-| NFR-AVAIL-01 | `99.0%` monthly availability during the declared operating window for the single host; planned maintenance excluded with 24-hour notice. | Process supervisor restart, readiness probe, backups, health checks. | Synthetic health probe every 60 seconds and monthly availability calculation. |
-| NFR-COMP-01 | Retain operational/audit records for 7 years under A-06; no jurisdictional compliance claim until OQ-19 is resolved. | Configured retention procedure and protected backups. | Quarterly retention/restore review. |
-| NFR-UX-01 | WCAG 2.1 AA-oriented labels, keyboard navigation, visible focus, and error association; first contentful render `<= 2 seconds` on a local 10 Mbps network. | Semantic HTML, no framework bundle, accessible form controls. | Lighthouse/accessibility scan and keyboard smoke test. |
-| NFR-AUD-01 | 100% of quote, policy, claim, assignment, examination and status mutations create a timestamped audit/status-history row in the same transaction. | Transactional audit writer and mutation tests. | Automated mutation coverage and database reconciliation. |
-| NFR-DATA-01 | 100% FK enforcement per connection; zero orphan records in integrity checks; duplicate claim numbers and quote-to-policy conversions rejected. | SQLite FK pragma, unique constraints, integrity job/command. | `PRAGMA foreign_key_check`, uniqueness tests, migration tests. |
-| Backup/DR | RPO `<= 15 minutes`; RTO `<= 4 hours` for a single-host failure; restore verification `>= 99%` of sampled records. | WAL checkpoint, scheduled protected backup, documented restore command. | Daily restore drill and quarterly full recovery exercise. |
-| Cost | Application runtime and storage target `< $50/month` on an existing controlled host; no cloud service is required by this design. | Single process and local SQLite; cost is host-dependent. | Monthly host/storage review. |
+| POST `/api/v1/fnols` | Create FNOL and claim | employer, claimant, intake, adjuster | 202 with claim id; 400 validation, 409 duplicate |
+| GET `/api/v1/claims/{claimId}` | Retrieve authorized claim view | role plus scope | 200; 403/404 |
+| POST `/api/v1/claims/{claimId}/assignments` | Assign/reassign claim | supervisor, admin | 202; 409 stale version, 422 qualification |
+| POST `/api/v1/claims/{claimId}/decisions` | Record evaluation decision | adjuster, supervisor | 202; 403 authority, 422 missing evidence |
+| POST `/api/v1/claims/{claimId}/reserves` | Create/revise reserve | adjuster, finance, supervisor | 202; 403 authority |
+| POST `/api/v1/payments` | Create idempotent payment intent | finance, authorized adjuster | 202; 409 duplicate, 422 validation |
+| POST `/api/v1/documents/uploads` | Start signed upload | authorized scoped user | 201; 413 size, 415 type |
+| GET `/api/v1/reports/{reportId}` | Retrieve report/projection | scoped reporting role | 200; 202 if generating |
+| POST `/api/v1/regulatory-filings` | Generate and submit filing | compliance | 202; 422 reconciliation, 503 regulator |
 
-### 9.2 Deployment topology
+### 6.2 Service Bus events
+
+Events use CloudEvents 1.0, immutable event IDs, schema version, tenant ID, correlation ID, occurred time, and aggregate version. Producers write an outbox row in the same PostgreSQL transaction as the domain change; a publisher drains the outbox. Consumers persist inbox IDs before side effects and are idempotent.
+
+| Event | Producer | Consumers | Delivery/ordering |
+|---|---|---|---|
+| ClaimReported.v1 | Claims | Workflow, reporting, notifications | at-least-once; session by claim |
+| ClaimAssigned.v1 | Claims | Reporting, notifications | at-least-once |
+| EvidenceReceived.v1 | Records | Claims, workflow, reporting | at-least-once |
+| EvaluationDecisionRecorded.v1 | Claims | Finance, reporting, compliance | ordered per claim |
+| ReserveChanged.v1 | Finance | Reporting, audit | ordered per claim |
+| PaymentStatusChanged.v1 | Finance | Claims, reporting, audit, notifications | ordered per payment |
+| RegulatoryFilingSubmitted.v1 | Compliance | Audit, reporting | at-least-once |
+
+Retry schedule is 10 seconds, 1 minute, 5 minutes, 15 minutes, then DLQ after five attempts. Poison messages are quarantined with operator replay requiring a new correlation ID and retained original event ID.
+
+### 6.3 External integration controls
+
+| Integration | Protocol/auth | Timeout/retry | Fallback |
+|---|---|---|---|
+| Policy source | REST or managed file adapter, mTLS/OAuth2 | 3 seconds connect, 10 seconds total; 3 exponential retries | Mark coverage pending; do not assert confirmed coverage |
+| Medical providers | REST/webhook or secure file adapter, mTLS/OAuth2 | 10 seconds; 3 retries, DLQ | Queue evidence and show request pending |
+| Finance/payment | REST, mTLS/OAuth2, idempotency key | 5 seconds; 3 retries only before accepted response | Keep payment intent pending; reconciliation queue |
+| Identity | Entra OIDC/JWKS | 2-second token validation; cached keys 24 hours | Deny access if token cannot be validated |
+| Notifications | REST, managed identity/API credential | 5 seconds; 4 retries | Persist notification pending/failure |
+| Regulator | REST/SFTP adapter, certificate or OAuth2 | 30 seconds; 3 retries | Preserve filing package and route to compliance queue |
+
+## 7. Security, Privacy, and Compliance
+
+### 7.1 Identity and authorization
+
+Entra ID authenticates workforce users with phishing-resistant MFA/conditional access. API Management validates issuer, audience, signature, expiry, scopes, and tenant. FastAPI authorization combines application roles with resource scope: organization, assigned claim, team, or compliance-wide. Medical records require an additional `medical:read` permission and recorded authorization basis. Finance actions require separation between preparer and approver for configurable thresholds. Privileged administration uses just-in-time access and produces audit events.
+
+### 7.2 Protection controls
+
+- TLS 1.2+ externally and private link/mTLS for service-to-service and external regulated integrations.
+- AES-256 at rest; customer-managed keys in Key Vault for PostgreSQL, Cosmos, and Blob where supported.
+- PII/medical values are masked in logs and excluded from traces. Search indexes contain tokenized or approved minimal fields only.
+- Secrets are never stored in code or pipeline variables; managed identities and Key Vault references are mandatory.
+- WAF rules, rate limits, payload size limits (document 100 MB, API 2 MB), malware scanning, and content-type allowlists protect ingestion.
+- Audit records are append-only, hash-chained by tenant/day, replicated, and exported to immutable Blob retention storage.
+- Quarterly access reviews, daily privileged-access review, and automated deprovisioning on Entra disablement.
+
+### 7.3 Compliance implementation
+
+Jurisdiction configuration contains effective dates, deadlines, forms, benefit formulas, licensing rules, reporting definitions, and approval owner. A rule change creates a new version and never mutates historical decisions. Regulatory reports include source snapshot, data version, preparer, approver, submission status, acknowledgment, correction history, and hash. Legal hold blocks deletion and disposition; exports are watermarked and access logged.
+
+## 8. Non-Functional Requirements
+
+| NFR | Target | Design mechanism and verification |
+|---|---|---|
+| Performance | Core API p95 <300 ms, p99 <750 ms at 75 peak RPS excluding third-party latency | Async FastAPI, indexed queries, Redis reference cache, load test at 2x peak |
+| Throughput | 25 sustained/75 peak API RPS; 100 Service Bus messages/sec | Container Apps scale-out, partitioned queues, performance test for 30 minutes |
+| Availability | 99.95% monthly core API; 99.9% reports | Multi-replica zones, managed database HA, health probes; monthly SLO calculation |
+| Durability | 99.999999999% Blob target; PostgreSQL PITR | Zone redundancy, geo-backup, immutable copies; quarterly restore test |
+| Recovery | RPO ≤15 min, RTO ≤60 min | Continuous backup, IaC rebuild, runbook exercise twice/year |
+| Security | 100% API calls authenticated except documented public intake route; 0 critical vulnerabilities at release | Entra, SAST/DAST, dependency scan, penetration test, deny-by-default |
+| Audit | 100% material mutations and privileged reads logged; audit query p95 <2 sec for 30-day range | Outbox/audit interceptor, Cosmos indexes, immutable archive verification |
+| Data freshness | Operational projections ≤60 sec p95; regulatory extracts use explicit source snapshot | Service Bus lag monitoring and report metadata |
+| Accessibility | WCAG 2.2 AA for supported web workflows | Automated axe checks plus manual keyboard/screen-reader assessment |
+| Cost | Baseline Azure production budget ≤$18,000/month excluding external system fees | Autoscale caps, reserved capacity review, monthly cost dashboard |
+
+## 9. Deployment, Resilience, and Operations
+
+### 9.1 Environment topology
 
 ```mermaid
-flowchart LR
-    user["Controlled browser user"]
-    subgraph host["Restricted application host"]
-        proxy["Optional local reverse proxy"]
-        uvicorn["Uvicorn FastAPI process"]
-        static["SPA static assets"]
-        sqlite[("SQLite WAL database")]
-        backup["Protected backup directory"]
-        supervisor["Process supervisor"]
+flowchart TD
+    subgraph azure["Azure Subscription"]
+        subgraph edge["Edge and Identity"]
+            fd["Azure Front Door"]
+            apim["API Management"]
+            entra["Microsoft Entra ID"]
+        end
+        subgraph runtime["Runtime"]
+            ca["Azure Container Apps"]
+            func["Azure Functions Workers"]
+        end
+        subgraph services["Managed Services"]
+            pg[/"(#quot;#quot;Azure Database for PostgreSQL Flexible Server#quot;#quot;)"/]
+            cosmos[/"(#quot;#quot;Azure Cosmos DB#quot;#quot;)"/]
+            blob[/"(#quot;#quot;Storage Account Blob#quot;#quot;)"/]
+            sb[/"(#quot;#quot;Service Bus Premium#quot;#quot;)"/]
+            kv[/"(#quot;#quot;Key Vault#quot;#quot;)"/]
+            mon[/"(#quot;#quot;Azure Monitor and Application Insights#quot;#quot;)"/]
+        end
     end
-    user -->|"Allow-listed HTTP or HTTPS"| proxy
-    proxy -->|"localhost"| uvicorn
-    uvicorn -->|"serves"| static
-    uvicorn -->|"read/write transaction"| sqlite
-    supervisor -->|"restart on failure"| uvicorn
-    sqlite -->|"15-minute backup"| backup
+    users(("Authorized Users"))
+    ext(("External Systems"))
+    users --> fd
+    fd --> apim
+    apim --> entra
+    apim --> ca
+    ca --> pg
+    ca --> cosmos
+    ca --> blob
+    ca --> sb
+    func --> sb
+    func --> cosmos
+    ca --> kv
+    func --> kv
+    ca --> mon
+    func --> mon
+    ca --> ext
 ```
 
-Development runs `uvicorn app.main:app --reload` only with sample data. Controlled runtime uses one worker process, `--no-access-log` if access logging could expose URLs, a process supervisor, an application-owned data directory, and a separate backup directory. Multiple Uvicorn workers are prohibited while using one SQLite writer.
+Production runs across three availability zones where supported. Container Apps use minimum two replicas per critical service, max 20 replicas, and revision-based blue/green deployment. Development, test, staging, and production have separate subscriptions/resource groups and data. Production data is never copied to lower environments; synthetic or masked fixtures are used.
 
-### 9.3 Failure and recovery behavior
+### 9.2 Delivery controls
 
-| Failure | Detection | Response |
-|---|---|---|
-| SQLite busy/locked | Repository timeout after 5 seconds | Return `503` with correlation ID; log metric; retry only one idempotent read, never duplicate a write. |
-| Corrupt/unreadable DB | Readiness check or SQLite exception | Mark not ready, stop writes, preserve file, restore latest verified backup after incident approval. |
-| Process crash | Supervisor and health probe | Restart process; SQLite WAL recovery runs on open; no in-flight transaction is committed. |
-| Bad migration | Startup migration failure | Fail startup, do not serve requests; restore backup and fix migration before retry. |
-| Backup failure | Backup command exit code/metric | Alert within 5 minutes; retain last known-good backup; do not delete older backups. |
-| Browser/network interruption | Fetch timeout or abort | Show non-success state; browser retries only safe GETs; user resubmits writes after checking record. |
+GitHub Actions uses workload identity federation and Terraform plan/apply gates. Pull requests require architecture/security review for schema, permission, event, and integration changes. Pipeline stages are lint/type-check, unit tests, contract tests, SAST, dependency/license scan, container scan, integration tests, migration validation, DAST, performance smoke, approval, deployment, and smoke verification. Database migrations are backward-compatible expand/contract migrations. Rollback redeploys the prior immutable image; destructive migrations require a separate approved change.
+
+### 9.3 Resilience and failure handling
+
+| Failure | Detection | Response | Data guarantee |
+|---|---|---|---|
+| Service instance loss | health probe, 5xx rate | Container Apps replaces replica; Front Door routes healthy traffic | committed PostgreSQL transaction retained |
+| PostgreSQL zone failure | Azure HA alert | managed failover; circuit breaker returns retryable 503 during failover | RPO ≤15 min baseline |
+| Service Bus outage | send failure/queue age | persist outbox; replay when broker recovers | no acknowledged domain event is lost |
+| External payment outage | timeout/error ratio | payment remains `PendingExternal`; retry and reconcile, never duplicate due to idempotency | financial intent retained |
+| Cosmos throttling | 429/RU alert | SDK retry with jitter, autoscale, hot-partition remediation | source transaction remains authoritative |
+| Blob upload failure | checksum/scan failure | quarantine object, allow retry, keep metadata pending | no unsafe document exposure |
+| Unauthorized access attempt | Entra/APIM/app denial | deny, alert on threshold, audit event | no data returned |
+| Poison message | five failed deliveries | DLQ, operator triage and replay | original event and attempts retained |
+
+Backups: PostgreSQL PITR 35 days plus weekly full backup retained 12 weeks; Cosmos continuous backup; Blob geo-redundant storage and immutable archive. Twice-yearly disaster recovery exercises demonstrate RTO/RPO and restore audit evidence.
+
+### 9.4 Operational ownership
+
+Claims operations owns business queue exceptions; finance owns payment reconciliation; compliance owns regulatory filings and retention policy; security owns access reviews and incidents; platform engineering owns availability, deployment, backups, and cost. Severity 1 incidents page on-call immediately, target acknowledgment is 5 minutes, mitigation 30 minutes, and post-incident review within five business days.
 
 ## 10. Observability
 
-| Signal | What is measured | Tool/format | SLI/SLO or threshold | Alert and action |
+| Signal | What is measured | Tool | SLI/SLO or threshold | Alert and action |
 |---|---|---|---|---|
-| Metrics | Request count, route latency, 4xx/5xx, SQLite busy errors, readiness, backup age, DB size. | Prometheus-compatible `/metrics` or structured counters; no sensitive labels. | API availability `>=99.0%`; p95/p99 targets in §9.1. | Page/operator alert at 5xx >2% for 5 minutes, readiness failure for 2 minutes, backup age >20 minutes. |
-| Logs | Startup, migrations, request outcome, domain conflict, backup, restore, fatal errors. | JSON to stdout/file; correlation ID, route, status, duration, aggregate type/ID only. | 100% requests have correlation ID; no sensitive value matches in log scan. | Alert on repeated migration/fatal errors; rotate at 100 MB and retain 30 days. |
-| Traces | Request span → route → domain operation → repository query timing. | OpenTelemetry-compatible local spans; SQL text parameter values redacted. | 95% of sampled requests include route and domain spans; sampling 10% normal, 100% errors. | Investigate spans over route threshold; disable export if no collector is configured. |
-| Dashboards | Traffic, latency, error rate, DB lock contention, DB growth, backup age, claim/quote workflow counts. | Local dashboard or host monitoring. | Daily operator review; weekly capacity review. | Capacity alert at DB >5 GB or lock errors >10/min. |
+| API metrics | Request rate, p50/p95/p99 latency, 4xx/5xx, saturation | OpenTelemetry + Application Insights/Azure Monitor | p95 <300 ms; availability 99.95% | Page at 5-minute 5xx >2% or p99 >750 ms |
+| Queue metrics | Active messages, oldest age, dead-letter count, publish failures | Azure Monitor Service Bus | oldest message <60 sec p95; DLQ = 0 untriaged | Page at age >5 min; ticket on any DLQ |
+| Database metrics | CPU, connections, lock waits, storage, slow queries, Cosmos RU/429 | Azure Monitor | PostgreSQL CPU <70%; Cosmos 429 <0.1% | Scale/tune at 70%; page on sustained 429 >1% |
+| Business metrics | FNOL creation, assignment age, evaluation age, payment pending age, closure backlog | Application Insights custom metrics | assignment work item p95 <15 min; pending payment p95 <4 hours | Operations escalation when threshold breached |
+| Audit metrics | Audit write success, archive lag, hash-chain verification | Application Insights + scheduled verifier | 100% material event coverage; archive lag <15 min | Page on write failure or verification mismatch |
+| Logs | Structured events with correlation, actor, resource, outcome; PII masked | Azure Monitor Logs | 30-day hot retention, 10-year restricted archive | Alert on auth-denial burst or policy violation |
+| Traces | End-to-end API-to-service-to-integration spans | OpenTelemetry/Application Insights | 99% sampled for errors, 10% baseline | Trace error spikes to dependency/runbook |
 
-Health endpoints perform no mutation. `/health/live` checks process responsiveness; `/health/ready` opens a read-only transaction and verifies schema version. Metrics and logs are disabled from exposing request bodies.
+Dashboards include executive SLO, claims operations, finance reconciliation, compliance filing, security/access, and platform health views. Every alert links to a runbook for queue replay, payment reconciliation, access investigation, restore, or filing correction.
 
 ## 11. Scalability and Capacity
 
 | Component | Scaling dimension | Strategy | Trigger and limits | Bottleneck and mitigation |
 |---|---|---|---|---|
-| SPA/API process | Concurrent requests | Keep handlers async at boundary but use short repository transactions; one Uvicorn worker. | Maintain <=25 concurrent users and <=10 write requests/s; alert at p95 >300 ms. | SQLite single-writer contention; shorten transactions and reject unbounded reports. |
-| SQLite database | Rows and file size | Index lifecycle/search columns; WAL; bounded pagination; archive according to retention procedure. | Alert at 5 GB or >10 lock errors/min; operational limit 10 GB for this design. | File I/O and write serialization; upgrade to PostgreSQL before exceeding limit. |
-| Reports | Result size and CPU | Aggregate in SQL, require date/status filters for expensive reports, max 100 returned rows/page. | Request timeout 10 s; source scan target <=100k rows per report. | Full scans; add indexes or precomputed summaries only after measured need. |
-| Backups | Data growth and backup duration | Incremental schedule at 15 minutes plus daily full copy/checksum. | Backup must finish within 5 minutes; alert if age >20 minutes. | Disk throughput; retain 30 days local and copy to protected host when available. |
-| Browser users | Active sessions | Stateless browser/API design; scale vertically only within one host. | A-01 cap 25; load test at 25 users. | No identity isolation; do not add users without access-control decision. |
+| Front Door/APIM | requests and concurrent users | managed scale and quotas | 75 peak RPS baseline; throttle at 2,000 RPS/service | quota protects downstream; add gateway units at 70% capacity |
+| Container Apps APIs | CPU, memory, HTTP concurrency | horizontal replicas | CPU >70% or concurrency >60 for 5 min; min 2/max 20 | slow external calls isolated behind async commands |
+| Function workers | queue depth | KEDA/event scale | oldest message >60 sec or >100 active; min 1/max 30 | partition queues by workload and use DLQ |
+| PostgreSQL | transactions, storage | zone HA, read replicas for reports, query/index tuning | CPU >70%, connections >70%, storage >70%; 2 TB initial limit | partition large audit/query tables; reporting uses Cosmos |
+| Cosmos DB | RU and partition size | autoscale and partition design | RU >70% or 429 >0.1%; 4k–20k RU/s; partition <20 GB target | hierarchical partition key and archive old projections |
+| Blob Storage | object volume | automatic tiering | hot-to-cool after 30 days, archive after retention policy allows | lifecycle rules and immutable archive |
+| Redis | cache operations | managed scale-out | memory >70% or hit rate <80%; 2–6 GB initial | bounded TTL and cache only reference data |
+| Service Bus | events and ordering | Premium messaging units/topics | CPU >70% or queue age >60 sec; 1–4 messaging units | separate critical payment queue and bulk reporting queue |
 
-Capacity estimate: at 10 requests/second for 8 hours/day, the system processes up to 288,000 requests/day. Assuming 2 KB average persisted business change and 25% write ratio, raw new business data is approximately 144 MB/year before SQLite indexes and audit history; budget 1 GB/year for audit and indexes. This is an estimate and must be validated with representative data.
+Capacity baseline: 75 peak API RPS at 2,000 concurrent users, approximately 6.5 million API requests/day at 25% peak-hour concentration, 100 messages/sec burst, 2 million claims over seven years, and 250 GB/year documents. Load tests must sustain 150 RPS for 30 minutes with p95 under 300 ms for internal operations, while external dependency latency is measured separately.
 
-## 12. Module Dependencies
+## 12. Requirements Traceability
 
-| Module | Responsibility | Depends on internal modules | External dependencies | Type | Failure impact and fallback |
+| Requirement set | Design coverage |
+|---|---|
+| BR-1.1.1–BR-1.1.4 | Party and Employer module; PostgreSQL party schema; role-scoped APIs; §4, §5, §6, §7 |
+| BR-2.1.1–BR-2.1.4 | Policy module, effective-dated versions, coverage-match adapter; §4, §5, §6 |
+| BR-3.1.1–BR-3.2.3 | FNOL API, ClaimReported event, workflow assignment, acknowledgment audit; §4, §6 |
+| BR-4.1.1–BR-4.2.2 | Investigation aggregate, restricted medical documents, decision event, state machine; §4, §5, §7 |
+| BR-5.1.1–BR-5.2.2 | Finance module, reserve/payment APIs, idempotency, authority and reconciliation; §5, §6, §9 |
+| BR-6.1.1–BR-6.1.3 | Blob classification, document metadata, immutable audit, legal hold; §5, §7, §10 |
+| BR-7.1.1–BR-7.2.2 | Cosmos projections, reporting APIs, filing snapshots and regulator adapter; §5, §6, §7 |
+| BR-8.1.1–BR-8.1.4 | Entra roles, admin controls, workflow escalation, observability and operations; §7, §10 |
+| NFR-PERF-01 | p95/p99 targets, caching, scaling and load tests; §8, §11 |
+| NFR-SEC-01 | Entra, least privilege, MFA, encryption, Key Vault, WAF, masking; §7 |
+| NFR-AVAIL-01 | 99.95% SLO, zones, HA, backup, RTO/RPO; §8, §9, §10 |
+| NFR-COMP-01 | Versioned jurisdiction rules and filing evidence; §7 |
+| NFR-UX-01 | React responsive UI and WCAG 2.2 AA; §8 |
+| NFR-AUD-01 | Audit event contract, hash chain, immutable archive; §5, §7, §10 |
+| NFR-DATA-01 | ownership, validation, versioning, retention, legal hold; §5, §7 |
+
+## 13. Module Dependencies
+
+| Module | Responsibility | Internal dependencies | External dependencies | Type | Failure impact and fallback |
 |---|---|---|---|---|---|
-| REST routes | HTTP DTOs, status mapping, OpenAPI boundary | Intake, Quote, Policy, Claims, Reporting | FastAPI/Pydantic | Sync/in-process | Request fails with stable problem response; no direct fallback. |
-| Intake | Applicant and risk assessment | Repository | SQLite | Data/sync | Intake writes fail atomically; existing records remain readable. |
-| Quote | Eligibility and quote lifecycle | Intake, Repository | SQLite | In-process/data | Quote operation returns conflict/validation; no partial quote. |
-| Policy | Quote conversion and policy lifecycle | Quote, Repository | SQLite | In-process/data | Conversion fails safely; accepted quote remains available. |
-| Claims | FNOL, coverage validation, assignment, examination | Policy, Repository | SQLite | In-process/data | Claim is not created when policy/date invalid; existing claim remains readable. |
-| Reporting | Bounded aggregates and filters | Repository | SQLite | Data/read-only | Report returns error or empty result; transactional records unaffected. |
-| Repository | Connections, migrations, transactions, queries | None | Python sqlite3, filesystem | Data/library | Readiness fails on DB issue; restore procedure applies. |
-| Middleware | Correlation IDs, timing, headers, exception mapping | None | FastAPI/stdlib logging | Library | Request still executes with generated ID; unexpected errors become 500. |
-| Static SPA | Forms, navigation, rendering | REST routes | Browser fetch/DOM | REST | UI shows actionable error; no authoritative state held client-side. |
+| Party and Policy | Party, employer, provider, policy and coverage | Administration; Claims read API | Policy source, PostgreSQL, Redis | REST/data | Coverage marked pending; cached reference data for 5 minutes |
+| Claims Lifecycle | FNOL, assignment, investigation, evaluation, closure | Party/Policy; Records; Workflow | PostgreSQL, Service Bus, medical adapter | REST/event/data | Accept intake and queue; no unsupported decision |
+| Benefits and Payments | Benefits, reserves, authority, payments, settlement | Claims; Records | Finance system, PostgreSQL, Service Bus | REST/event/data | Payment intent pending and reconciled later |
+| Records and Audit | Documents, communications, audit, legal hold | Administration | Blob, Cosmos, malware scanner, Key Vault | data/event | Quarantine upload; audit write failure blocks material mutation |
+| Workflow and Rules | Work items, deadlines, escalation, rules | Claims; Administration | Service Bus, Cosmos configuration | event/REST/data | DLQ and operations escalation; no silent expiry |
+| Reporting and Compliance | Projections, operational reports, filings | All domain event streams | Cosmos, regulator adapter, Blob | event/REST/data | Report marked stale; filing package retained for retry |
+| Administration and Access | Users, roles, configuration | None | Entra ID, Key Vault | REST/library | Deny access on identity uncertainty; historical actions retained |
+| API Gateway | Routing, auth validation, throttling | All APIs | Front Door, Entra ID | REST | Reject invalid traffic; protect services |
 
 ```mermaid
 flowchart LR
     subgraph api["API Layer"]
-        routes["REST routes"]
+        gateway["Claims API"]
+        reportingApi["Reporting API"]
     end
-    subgraph domain["Domain Layer"]
-        intake["Intake module"]
-        quote["Quote module"]
-        policy["Policy module"]
-        claim["Claims module"]
-        reporting["Reporting module"]
+    subgraph domain["Domain Modules"]
+        party["Party and Policy"]
+        claims["Claims Lifecycle"]
+        finance["Benefits and Payments"]
+        records["Documents and Audit"]
+        workflow["Workflow and Rules"]
+        reports["Reporting and Compliance"]
     end
-    subgraph infra["Infrastructure Layer"]
-        repo["Repositories"]
-        db[("SQLite")]
-        log(("Structured logging"))
+    subgraph infra["Infrastructure"]
+        pg[/"(#quot;#quot;PostgreSQL#quot;#quot;)"/]
+        cosmos[/"(#quot;#quot;Cosmos DB#quot;#quot;)"/]
+        blob[/"(#quot;#quot;Blob Storage#quot;#quot;)"/]
+        bus[/"(#quot;#quot;Service Bus#quot;#quot;)"/]
+        redis[/"(#quot;#quot;Redis#quot;#quot;)"/]
     end
-    routes -->|"in-process"| intake
-    routes -->|"in-process"| quote
-    routes -->|"in-process"| policy
-    routes -->|"in-process"| claim
-    routes -->|"in-process"| reporting
-    quote -->|"domain reference"| intake
-    policy -->|"domain reference"| quote
-    claim -->|"coverage lookup"| policy
-    intake -->|"SQL repository"| repo
-    quote -->|"SQL repository"| repo
-    policy -->|"SQL repository"| repo
-    claim -->|"SQL repository"| repo
-    reporting -->|"read SQL"| repo
-    repo -->|"transactions"| db
-    routes -.->|"correlation context"| log
+    policyExt(("Policy Source"))
+    payExt(("Payment System"))
+    regulator(("Regulator"))
+    gateway -->|"REST"| claims
+    gateway -->|"REST"| party
+    reportingApi -->|"REST"| reports
+    claims -->|"REST"| party
+    claims -->|"data"| pg
+    party -->|"data"| pg
+    finance -->|"data"| pg
+    records -->|"data"| blob
+    records -->|"data"| cosmos
+    reports -->|"data"| cosmos
+    claims -.->|"event"| bus
+    finance -.->|"event"| bus
+    bus -.->|"event"| workflow
+    workflow -->|"REST"| claims
+    party -->|"REST"| policyExt
+    finance -->|"REST"| payExt
+    reports -->|"REST"| regulator
+    party -->|"cache"| redis
 ```
 
-The dependency graph is acyclic. Cross-domain references are read interfaces in the domain layer; persistence is centralized in repositories, preventing modules from importing each other's SQL.
-
-## 13. Requirements Traceability
-
-| Requirement | Summary | Addressed in | Design element |
-|---|---|---|---|
-| BR-1.1.1–BR-1.1.2 | Create/retrieve applicant | §3.2, §6 | Intake module and applicant endpoints. |
-| BR-1.2.1–BR-1.2.2 | Capture and validate cyber-risk data | §4, §5, §6 | Assessment JSON validation, completeness rule. |
-| BR-2.1.1–BR-2.1.2 | Record eligibility and conflicts | §4, §6 | Eligibility decision and quote readiness validation. |
-| BR-2.2.1–BR-2.2.3 | Prepare/review/accept quote | §3.6, §6 | Quote statuses, terms, accept endpoint. |
-| BR-3.1.1–BR-3.1.2 | Convert quote to policy | §3.6, §4, §6 | Atomic conversion and unique quote FK. |
-| BR-3.2.1–BR-3.2.2 | Search/view/update policy | §5, §6 | Policy indexes and versioned updates. |
-| BR-4.1.1–BR-4.1.2 | Register FNOL and claim number | §3.5, §6 | Policy validity check and unique claim number. |
-| BR-4.2.1–BR-4.2.3 | Assignment, examination, coverage match | §3.6, §6 | Claims module and examination endpoint. |
-| BR-5.1.1–BR-5.1.3 | Operational and financial reporting | §3.2, §6, §10 | Bounded report queries and dashboards. |
-| BR-6.1.1–BR-6.1.2 | Relationships and lifecycle traceability | §4, §5, §10 | FKs, status history, audit events, row versions. |
-| BR-7.1.1–BR-7.1.2 | Single-page experience and feedback | §3.2, §6.2 | SPA views, fetch timeout, validation/error rendering. |
-| NFR-PERF-01 | Response targets | §9.1, §11 | Indexes, bounded pages, load-test criteria. |
-| NFR-SEC-01 | Protect data with no authentication | §8 | Network boundary, CSP, headers, redaction, explicit risk. |
-| NFR-AVAIL-01 | Availability | §9.1–9.3 | Supervisor, health checks, backups, SLO. |
-| NFR-COMP-01 | Retention/privacy posture | §5.3, §8.3, §9.1 | 7-year assumption and jurisdiction caveat. |
-| NFR-UX-01 | Usable accessible SPA | §6.2, §9.1 | Semantic HTML, keyboard/focus/error targets. |
-| NFR-AUD-01 | Mutation auditability | §5.2, §8.3, §9.1 | Same-transaction status/audit rows. |
-| NFR-DATA-01 | Integrity and quality | §4, §5, §9.1 | FKs, constraints, validation, conflict handling. |
+The graph is acyclic at the synchronous dependency level. Claims-to-workflow-to-claims interaction is command/event based and broken by Service Bus, outbox, and inbox boundaries; no service directly calls back synchronously through the same path.
 
 ## 14. Architecture Decision Records
 
-### ADR-001: Use a modular monolith
+### ADR-001: Bounded modules instead of a shared monolith
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** The request specifies one FastAPI application, SQLite, a SPA, and no external integrations. The workflows share transactional records and the assumed load is small (A-01, BR-6.1.1).
-- **Decision:** Implement one FastAPI process with explicit intake, quote, policy, claims, reporting, and infrastructure modules.
-- **Options considered:** Microservices — independent scaling but unnecessary operational complexity and poor fit for SQLite; modular monolith — simple deployment and atomic cross-record transactions with clear extraction seams.
-- **Consequences:** Low operational overhead and direct transactions; module boundaries must be enforced through code review and dependency tests.
-- **Related:** §3, §12, BR-6.1.1.
+- **Context:** BR-1.x through BR-8.x span distinct ownership, risk, and scaling characteristics; regulated changes must be isolated.
+- **Decision:** Deploy independently scalable modules around Party/Policy, Claims, Finance, Records, Workflow, Reporting, and Administration, with APIs/events between them.
+- **Options considered:** Shared monolith — simpler deployment but larger blast radius and weaker ownership; microservices/modules — operational overhead but independent controls and scaling.
+- **Consequences:** More deployment and contract-testing complexity; supports regulated separation and future teams.
+- **Related:** §3, §4, §13.
 
-### ADR-002: Use versioned REST JSON
+### ADR-002: PostgreSQL for authoritative transactional records
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** The only client is a single-page browser application and the required backend is FastAPI.
-- **Decision:** Expose synchronous JSON resources under `/api/v1` with generated OpenAPI and standard problem responses.
-- **Options considered:** GraphQL — flexible but adds schema/runtime complexity; server-rendered forms — less separation and weaker SPA fit; REST — clear resource actions and native FastAPI support.
-- **Consequences:** Simple browser integration and future versioning; clients must handle resource-specific `409` conflicts.
-- **Related:** §6, §9.1.
+- **Context:** Claims, coverage, authority, reserves, and payments require ACID transactions, constraints, and effective-dated relationships.
+- **Decision:** Use Azure Database for PostgreSQL with schema ownership per module and no shared table writes.
+- **Options considered:** Cosmos DB only — elastic scale but weaker relational constraints; PostgreSQL — strong consistency and financial integrity with vertical/replica scaling.
+- **Consequences:** Cross-module transactions are avoided; reporting projections add eventual consistency; operational SQL expertise is required.
+- **Related:** §5, §8, ADR-004.
 
-### ADR-003: Use normalized SQLite with WAL and foreign keys
+### ADR-003: Service Bus with transactional outbox/inbox
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** SQLite is mandated; insurance records require referential integrity, atomic updates, and searchable lifecycle data.
-- **Decision:** Use normalized relational tables, explicit indexes, FK enforcement, WAL, busy timeout, and migration files.
-- **Options considered:** JSON-only SQLite — faster initial modeling but weak referential integrity; SQLite normalized schema — stronger integrity and reporting with manageable complexity; PostgreSQL — better concurrency but violates the stated technology constraint.
-- **Consequences:** Suitable for A-01 and local deployment; single-writer and file-size limits require migration to a server database before scale increases.
-- **Related:** §5, §9, §11.
+- **Context:** FNOL, assignment, audit, payment status, and regulatory workflows need reliable asynchronous processing without lost or duplicated side effects.
+- **Decision:** Use Service Bus Premium, CloudEvents, PostgreSQL outbox, consumer inbox, duplicate detection, retries, and DLQ.
+- **Options considered:** Direct synchronous calls — simpler but couples availability and causes timeout cascades; Event Hubs — high-throughput stream but less suitable for commands/DLQ; Service Bus — durable enterprise commands and subscriptions at higher cost.
+- **Consequences:** At-least-once delivery requires idempotent handlers and operational replay procedures.
+- **Related:** §6, §9, §10.
 
-### ADR-004: Treat no authentication as a deployment restriction, not public access
+### ADR-004: Separate document, audit, and reporting stores
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** Authentication is explicitly out of scope while the data includes contact, risk, policy, and claim information (NFR-SEC-01, A-05).
-- **Decision:** Implement no auth code, but require private network/host restrictions, secure headers, redaction, and written risk acceptance.
-- **Options considered:** Add basic auth — improves access control but violates the requested scope; expose anonymously — satisfies mechanics but creates unacceptable data exposure; controlled boundary — honors scope while limiting exposure.
-- **Consequences:** No user-level accountability or authorization; real operational use remains conditional on compensating controls and later identity design.
-- **Related:** §8, §9.1, Risk R-01.
+- **Context:** Medical documents, immutable audit evidence, and analytical reports have different access, retention, indexing, and volume characteristics.
+- **Decision:** Store large files in Blob, audit/projection records in Cosmos, and business transactions in PostgreSQL.
+- **Options considered:** All PostgreSQL — simpler joins but higher storage/indexing cost and weaker immutable-object controls; all Cosmos — flexible scale but weaker financial relational semantics; polyglot persistence — tailored controls with operational complexity.
+- **Consequences:** Metadata reconciliation and retention coordination are required; classification boundaries are explicit.
+- **Related:** §5, §7, §10.
 
-### ADR-005: Store money as integer minor units
+### ADR-005: Entra ID with policy-based least privilege
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** Premium and loss values require exact comparisons and aggregation; no pricing formula or currency model was supplied (A-02, BR-2.2.1).
-- **Decision:** Store `premium_minor` and loss fields as non-negative SQLite integers with one configured currency.
-- **Options considered:** Floating-point decimal — simple but rounding errors; SQLite REAL — unsuitable for exact financial totals; integer minor units — exact and portable.
-- **Consequences:** Reliable arithmetic; currency changes require an explicit configuration/schema decision.
-- **Related:** §4, §5.3, §6.
+- **Context:** BR-6.x, BR-8.x, COMP-03, and NFR-SEC-01 require strong identity, scoped access, medical restrictions, and deprovisioning.
+- **Decision:** Use Entra OIDC, MFA/conditional access, app roles, resource authorization, JIT privileged access, and quarterly reviews.
+- **Options considered:** Custom identity — maximum control but unacceptable security/operations burden; Entra — enterprise controls and lifecycle integration with provider dependency.
+- **Consequences:** External claimant federation and regulator access need separately approved trust models.
+- **Related:** §7, §8, §10.
 
-### ADR-006: Run one Uvicorn worker per SQLite file
+### ADR-006: Container Apps for APIs and Functions for workers
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Context:** SQLite serializes writes and multiple application workers increase lock contention while not improving write capacity (A-01, NFR-PERF-01).
-- **Decision:** Use one worker process supervised for restart; scale vertically within the initial capacity and migrate storage before horizontal scale.
-- **Options considered:** Multiple Uvicorn workers — more concurrency but higher SQLite contention; one worker — predictable writes and simpler recovery; PostgreSQL plus multiple workers — scalable but outside the mandated stack.
-- **Consequences:** Clear capacity ceiling and simple operations; a future database migration is the scale-out path.
-- **Related:** §9.2, §11.
+- **Context:** NFR-PERF-01 and NFR-AVAIL-01 require stateless HTTP scaling, while queue consumers need event-driven scale-to-work.
+- **Decision:** Run FastAPI containers on Azure Container Apps and queue/event workers on Azure Functions with managed identity.
+- **Options considered:** AKS — more control but higher platform burden; App Service — simpler HTTP hosting but less natural queue scaling; Container Apps/Functions — managed scale and lower operations overhead.
+- **Consequences:** Platform limits and cold starts must be load-tested; high-throughput future needs may justify AKS.
+- **Related:** §3, §9, §11.
 
-## 15. Risks, Delivery Sequence, and Operational Acceptance
+### ADR-007: Configurable effective-dated jurisdiction rules
+- **Status:** Accepted
+- **Date:** 2026-12-17
+- **Context:** OQ-01/OQ-04 identify variation in deadlines, benefits, forms, licensing, and reporting; hard-coded rules would make compliance changes unsafe.
+- **Decision:** Store versioned jurisdiction rules with compliance approval, effective dates, simulation/validation, and historical decision references.
+- **Options considered:** Hard-coded rules — fast initially but unsafe to update; external rules engine — powerful but introduces cost/vendor dependency; versioned application configuration — traceable and manageable baseline.
+- **Consequences:** Governance and rule testing are mandatory; legal interpretation remains outside the system.
+- **Related:** §4.1, §7.3, §12.
 
-### 15.1 Risks and mitigations
+### ADR-008: Single primary region with paired-region recovery baseline
+- **Status:** Accepted
+- **Date:** 2026-12-17
+- **Context:** No jurisdiction or budget mandate for active-active deployment was supplied; A-03 and NFR-AVAIL-01 require quantified recovery.
+- **Decision:** Use zone-redundant primary services, geo-backups, immutable archives, RPO ≤15 minutes, and RTO ≤60 minutes; evaluate active-active after jurisdiction and cost validation.
+- **Options considered:** Active-active multi-region — lower regional outage impact but higher data residency and conflict complexity; single region with paired recovery — lower cost and simpler consistency with controlled outage recovery.
+- **Consequences:** A regional outage causes planned service interruption within RTO; DR exercises are mandatory.
+- **Related:** §8, §9, §11.
 
-| ID | Risk | Impact | Mitigation |
-|---|---|---|---|
-| R-01 | No authentication exposes sensitive data if the network boundary is misconfigured. | Critical | Private binding/allow-list, firewall review, no internet route, explicit acceptance, security test. |
-| R-02 | Undefined eligibility/rating/status rules produce inconsistent business outcomes. | High | Keep rules/configuration explicit, use assumption-based initial states, obtain business decisions before production. |
-| R-03 | SQLite write serialization limits concurrency. | High | A-01 capacity gate, load test, short transactions, migration trigger at 10 lock errors/min or 25 users. |
-| R-04 | Undefined retention/jurisdiction creates compliance risk. | High | Apply provisional 7-year retention only as an assumption; legal/compliance review before real data. |
-| R-05 | Browser retries could duplicate writes. | Medium | Do not automatically retry writes; use unique constraints and row versions. |
-| R-06 | Backup copied during a write may be inconsistent. | High | SQLite backup API/checkpoint procedure, checksums, daily restore verification. |
+## 15. Risks, Constraints, and Delivery Gates
 
-### 15.2 Delivery sequence
+| Risk/constraint | Impact | Mitigation and gate |
+|---|---|---|
+| Jurisdictions and statutory rules unresolved | Incorrect benefits, deadlines, filings, licensing | Compliance signs off initial jurisdiction matrix and effective-dated rules before production |
+| External systems unnamed | Integration schedule and data correctness risk | Interface inventory, contract tests, sandbox certification before end-to-end readiness |
+| Legacy source unknown | History loss or duplicate records | Resolve OQ-17; if present, execute profiling, reconciliation, dry-run, and rollback plan |
+| Medical authorization unclear | Privacy breach or unusable evidence | Privacy/legal approve authorization matrix and disclosure audit before medical integration |
+| Payment authority thresholds unclear | Unauthorized money movement | Finance and claims leadership approve authority matrix and segregation tests |
+| Reporting projections eventually consistent | Stale operational/regulatory data | Display freshness watermark; regulatory filing uses locked source snapshot |
+| Cost ceiling exceeded | Budget risk | Monthly cost review, autoscale caps, reserved-capacity decision at 90-day baseline |
 
-1. Create migration and repository transaction foundation; verify FK/WAL settings.
-2. Implement applicant and assessment flows, then quote and policy lifecycle rules.
-3. Implement claims validation, assignment, examination, history, and audit writes.
-4. Implement bounded reports and SPA views with accessible error handling.
-5. Add security headers, network deployment boundary, health/metrics/logging, backups, and restore drill.
-6. Run API contract, state-transition, integrity, accessibility, load, backup/restore, and security scans against the numeric targets in §9.1.
-
-### 15.3 Operational acceptance gates
-
-- No internet-routable listener; host firewall/allow-list evidence exists.
-- All BRD capabilities have API and SPA coverage; traceability table is complete.
-- `foreign_key_check` is clean and migration rollback/forward behavior is documented.
-- Load test meets API/report latency at 25 users and 10 requests/second.
-- Backup age remains below 15 minutes and a restore drill meets 4-hour RTO.
-- Security scan finds no sensitive values in logs and no SQL interpolation.
-- Business owner resolves the BRD open questions affecting rating, statuses, retention, and operating context.
+Production go-live gates: jurisdiction and privacy approval; threat model and penetration test; 100% critical API contract tests; payment idempotency/reconciliation test; audit hash/restore verification; DR exercise meeting RPO/RTO; WCAG assessment; load test at 2x peak; and compliance filing sandbox acceptance.
 
 ## 16. Glossary
 
 | Term | Meaning |
 |---|---|
-| FNOL | First Notice of Loss, the initial registration of a claim. |
-| Applicant | Organization or policyholder seeking/holding coverage. |
-| Quote | Proposed coverage and pricing terms before policy conversion. |
-| Policy | Issued coverage record with period, limits, deductible, and premium. |
-| Claim | Reported loss associated with a policy. |
-| Adjuster | Claims handler reference assigned to investigate a claim. |
-| Row version | Integer optimistic-concurrency token returned with mutable records. |
-| Minor unit | Smallest configured currency unit used for exact integer money storage. |
+| FNOL | First Notice of Loss, the initial report of a workplace injury or illness |
+| Adjuster | Claims representative responsible for investigation and handling |
+| Reserve | Financial estimate recorded for expected claim obligations |
+| Legal hold | Preservation instruction that suspends normal disposition |
+| TPA | Third-party administrator handling claims or administrative services |
+| Claim file | Complete evidence, activity, decision, communication, and financial record for a claim |
+| SLO | Service-level objective measured against an operational target |
 
-**End of Technical Specification Document**
+## 17. References and Source Traceability
+
+1. Upstream `BA-dynamic-agent/BRD.md`, version 1.0, 2026-12-17; requirements BR-1.1.1 through BR-8.1.4, NFR-PERF-01 through NFR-DATA-01, COMP-01 through COMP-05, OQ-01 through OQ-18.
+2. User request: end-to-end SDLC for a Workers' Compensation Insurance Management web application.
+3. Knowledge-base retrieval: Workers Compensation Insurance Claims Management — FNOL, assignment, investigation, payment, audit, medical privacy, and Azure architecture guidance.
+4. Azure managed-service defaults supplied by the Architect role: Azure, FastAPI, PostgreSQL/Cosmos DB, Service Bus, Terraform, GitHub Actions, OpenTelemetry/Azure Monitor, Entra ID/Key Vault/RBAC.
