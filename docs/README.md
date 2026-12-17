@@ -1,49 +1,66 @@
-# CarePath Plus Missed Dose Logging & Adherence Alerts
+# Multi-Agent Application Delivery Workflow
 
-Salesforce Health Cloud scaffold for the Phase 1 `doseLogQuickEntry` capability described by the approved TSD. It is intentionally a contract-first scaffold: implementation teams must complete org-specific fields, schedule semantics, audit integration, Flow metadata, and tests before deployment.
+## Purpose
 
-## Included
+A FastAPI control-plane scaffold for the ordered five-step agent delivery workflow in TSD v1.0. It provides contracts for workflow status, handoffs, immutable deliverable metadata, and explicit Jira/GitHub publication outcomes. Business logic and vendor writes are intentionally TODOs.
 
-- Care Plan record-page LWC for structured missed-dose entry.
-- Apex service, DTO, selector, adherence, threshold, and PHI-audit seams.
-- Record-triggered and scheduled Flow placeholders.
-- Salesforce DX project metadata, permission set, layout, package manifest, CI validation, and test skeletons.
+## Stack
+
+Python 3.11, FastAPI, PostgreSQL metadata boundary, Azure Blob Storage artifact boundary, Entra ID/Key Vault integration boundaries, pytest, Docker, and GitHub Actions. See `PLAN.md` for rationale and traceability.
+
+## Architecture summary
+
+Requests enter the API and delegate to orchestration, handoff, deliverable, and publication services. Repository interfaces isolate PostgreSQL and artifact storage. Jira and GitHub adapters are independent contracts. The fifth workflow step is represented as unresolved and blocked until assigned.
+
+## Folder tree
+
+- `.github/`: CI workflow stub.
+- `src/workflow_control/`: application package, API routes, domain contracts, services, repositories, and integrations.
+- `migrations/`: reviewed forward-only migration policy.
+- `tests/`: unit and API test skeleton mirroring source modules.
+- Root config files: packaging, container, environment template, and source-control exclusions.
 
 ## Prerequisites
 
-- Salesforce CLI (`sf`) authenticated to a Health Cloud sandbox.
-- Node.js and Salesforce LWC Jest dependencies for UI tests.
-- Confirmed API names and relationships for `Dose_Log__c`, `Dose_Schedule__c`, `PHI_Access_Log__c`, Care Plan, Patient, Case, and Task.
+- Python 3.11+
+- PostgreSQL and Azure resources for deployed integrations
+- Docker for container execution
 
-## Local setup
-
-```bash
-sf org login web --alias carepath-scratch
-sf org create scratch --definition-file config/project-scratch-def.json --alias carepath-scratch --set-default
-sf project deploy start --source-dir force-app --target-org carepath-scratch
-```
-
-Do not use real patient data in scratch, CI, logs, fixtures, or local telemetry.
-
-## Implementation order
-
-1. Complete schema and compliance confirmation; replace placeholder selector fields.
-2. Implement Apex validation, authorization, CRUD/FLS checks, audit transaction, bounded adherence, and update-window behavior.
-3. Implement LWC date validation, accessible states, refresh behavior, and non-PHI errors.
-4. Build the two Flows: after-insert alert orchestration and 06:30 Asia/Kolkata targeted reevaluation.
-5. Add Flow/Apex/LWC/integration/security/performance tests and validate with six UAT care managers.
-6. Deploy through Salesforce DX with pilot permission assignment and rollback readiness.
-
-## Commands
+## Setup
 
 ```bash
-sf project deploy start --source-dir force-app --target-org carepath-scratch
-sf apex run test --target-org carepath-scratch --test-level RunLocalTests --wait 30
-npm test -- --runInBand
+python -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
+cp .env.example .env
 ```
 
-## Non-goals
+## Configuration
 
-Patient SMS/portal outreach, pharmacy dispense reconciliation, hospitalization pause logic, cross-widget signals, full-population render recalculation, and supervisor-override UX are Phase 2 or operational follow-up and are not scaffolded.
+Use `.env.example` as the complete variable inventory. Do not commit `.env` or credentials. Deployed secrets belong in Azure Key Vault/managed identity or CI secret storage.
 
-See `PLAN.md` for architecture mapping, target tree, milestones, risks, and open implementation decisions.
+## Run
+
+```bash
+uvicorn workflow_control.main:create_app --factory --reload
+```
+
+The API listens on port 8000. Health routes are `GET /health/live` and `GET /health/ready`; application routes are under `/api/v1`.
+
+## Test
+
+```bash
+pytest
+ruff check .
+mypy src
+```
+
+The current files are contracts and test skeletons; implementation and integration tests remain TODOs.
+
+## Deploy
+
+Build and run the image with the supplied `Dockerfile`. CI is a stub for lint, type check, tests, image build, secret scan, and image scan. Production deployment must use reviewed migrations, managed identity, private data endpoints, and blue/green Container Apps revisions as described in `PLAN.md`.
+
+## Open questions
+
+Production integration requires the fifth step owner, approval/retry policy, physical schema/migration tool, Jira project and issue type, GitHub repository/branch/path/PR policy, publication scope, and authentication tenant/scope configuration. No credentials or destinations are included.
