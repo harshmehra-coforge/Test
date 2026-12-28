@@ -1,7 +1,8 @@
-FROM python:3.11-slim
+# Dockerfile - FastAPI production image
+FROM python:3.10-slim
 WORKDIR /app
-COPY pyproject.toml README.md ./
-COPY src ./src
-RUN pip install --no-cache-dir .
-EXPOSE 8000
-CMD ["uvicorn", "calculator.main:app", "--host", "0.0.0.0", "--port", "8000"]
+COPY api/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY api/ ./api/
+ENV PYTHONUNBUFFERED=1
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
