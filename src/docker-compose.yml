@@ -1,110 +1,23 @@
 version: '3.8'
-
 services:
-  # SSP Inbound Client API
-  ssp-inbound-client:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: ssp-inbound-client
+  api:
+    build: .
+    env_file:
+      - .env.example
     ports:
-      - "8080:80"
-      - "8443:443"
-    environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ASPNETCORE_URLS=http://+:80
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=SSPInboundClientDb;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=true;
-      - ConnectionStrings__Redis=redis:6379
-      - ApplicationInsights__ConnectionString=InstrumentationKey=your-instrumentation-key
+      - "8000:8000"
     depends_on:
-      - sqlserver
+      - postgres
       - redis
-    networks:
-      - ssp-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-
-  # SQL Server Database
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
-    container_name: ssp-sqlserver
+  postgres:
+    image: postgres:14
     environment:
-      - ACCEPT_EULA=Y
-      - SA_PASSWORD=YourStrong@Passw0rd
-      - MSSQL_PID=Developer
+      POSTGRES_DB: urlshortener
+      POSTGRES_USER: shortener
+      POSTGRES_PASSWORD: shortener
     ports:
-      - "1433:1433"
-    volumes:
-      - sqlserver_data:/var/opt/mssql
-    networks:
-      - ssp-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1'"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
-
-  # Redis Cache
+      - "5432:5432"
   redis:
-    image: redis:7-alpine
-    container_name: ssp-redis
+    image: redis:7
     ports:
       - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - ssp-network
-    restart: unless-stopped
-    command: redis-server --appendonly yes --requirepass "YourRedisPassword"
-    healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Redis Commander (Redis Management UI)
-  redis-commander:
-    image: rediscommander/redis-commander:latest
-    container_name: ssp-redis-commander
-    environment:
-      - REDIS_HOSTS=local:redis:6379:0:YourRedisPassword
-    ports:
-      - "8081:8081"
-    depends_on:
-      - redis
-    networks:
-      - ssp-network
-    restart: unless-stopped
-
-  # Nginx Reverse Proxy (Optional)
-  nginx:
-    image: nginx:alpine
-    container_name: ssp-nginx
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./ssl:/etc/nginx/ssl:ro
-    depends_on:
-      - ssp-inbound-client
-    networks:
-      - ssp-network
-    restart: unless-stopped
-
-volumes:
-  sqlserver_data:
-    driver: local
-  redis_data:
-    driver: local
-
-networks:
-  ssp-network:
-    driver: bridge
