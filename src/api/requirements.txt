@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+pydantic
+python-dotenv
+azure-cosmos
+psycopg2-binary
+redis
+pytest
+httpx
+pyjwt
+opentelemetry-api
+opentelemetry-sdk
