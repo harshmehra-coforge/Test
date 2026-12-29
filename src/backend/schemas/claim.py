@@ -1,4 +1,4 @@
 """
-Claim Pydantic schema.
+Pydantic schemas for Claim entity
 """
-# TODO: Define Claim schema for API requests/responses
+# TODO: ClaimCreate, ClaimRead, ClaimUpdate
