@@ -1,4 +1,4 @@
 """
-Policy Pydantic schema.
+Pydantic schemas for Policy entity
 """
-# TODO: Define Policy schema for API requests/responses
+# TODO: PolicyCreate, PolicyRead, PolicyUpdate
