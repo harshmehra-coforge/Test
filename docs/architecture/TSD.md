@@ -1,356 +1,305 @@
 # Technical System Design (TSD)
 
-## Project: Property & Casualty Insurance Broker Portal
-**Version:** 1.0  
-**Date:** 2026-12-08
+## 1. Overview
 
-### Purpose
-This document provides the production-ready technical system architecture for a web-based portal enabling insurance brokers to create customer submissions, generate/comparisons of quotes, bind policies, and submit FNOL (First Notice of Loss) claims. It defines the architecture, cloud patterns, functional decomposition, data design, API integrations, NFRs (quantified), observability, scalability, module dependencies, and rationale (ADRs).
+This document defines the production-ready technical architecture for the Workers' Compensation Insurance Management web application. The solution enables employer onboarding, employee classification, payroll-based premium calculation, policy lifecycle management, and injury claim registration, aligned with US regulatory requirements. The design leverages Python 3.11+, FastAPI, SQLite, and a SPA HTML/JavaScript frontend. All content is grounded in referenced business and user requirements.
 
----
+### 1.1 Scope & Context
+- Primary workflows: employer onboarding, account/security, employee management, payroll input/premium calculation, policy admin, claim registration & status
+- Delivery channels: Single Page Application (SPA, HTML/JS, WCAG 2.1 AA compliant), backend APIs (FastAPI)
+- Data persistence: SQLite (single-node, persistent, file-backed)
 
-## 1. System Architecture Overview
+### 1.2 Key Assumptions
+- A-01: Single-tenant, single-region deployment (scalable to 25+ employers w/ 1000 employees each)
+- A-02: SQLite performance/ACID compliance is sufficient for projected capacity and concurrency
+- A-03: All regulatory class codes, premium rates, and required fields will be pre-configured at deployment (per BA/BRD)
+- A-04: Only modern browsers targeted (Chrome, Firefox, Edge, Safari)
 
-### 1.1 Decomposition & Domain Boundaries
-
-The solution is implemented as a microservices-based, event-driven system in Azure, with explicit domain segregation:
-
-- **Submission Service:** Handles customer submission intake, validation, and enrichment.
-- **Quoting Service:** Core rating engine; generates and compares coverage options and premiums.
-- **Binding Service:** Policy binding workflow; ensures compliance, updates policy state.
-- **FNOL Service:** Manages First Notice of Loss claim registration, claim number allocation, data validation, adjuster assignment.
-- **Reporting & Audit Service:** Dashboards, audit trails, operational metrics for compliance/management.
-- **Portal API Gateway:** Central ingress for all UI/API traffic, authentication, and routing.
-- **User Authentication & Identity Service:** Role-based access, SSO, integrated with Azure AD/B2C as needed.
-
-### 1.2 Technology Stack
-| Area                  | Chosen Stack                          | Rationale                                                            |
-|-----------------------|---------------------------------------|-----------------------------------------------------------------------|
-| Cloud                 | Azure                                 | Managed PaaS; resilience, security, cost-efficiency                   |
-| API Layer             | FastAPI, OpenAPI 3+                   | Async & performant, OpenAPI contract, Azure App Service               |
-| Data - NoSQL          | Azure Cosmos DB                       | Flexible for submissions/FNOL, hierarchical partitioning              |
-| Data - Relational     | Azure PostgreSQL                      | Policies, quoting, regulatory snapshots, reporting                    |
-| Caching               | Azure Redis                           | Session, quote caching                                               |
-| Event/Messaging       | Azure Event Hubs, Service Bus         | Decoupled workflows; event-driven CQRS                                |
-| IaC                   | Terraform                             | Standard, reproducible infrastructure                                 |
-| CI/CD                 | GitHub Actions, Azure DevOps          | Automated build, deploy, auditability                                 |
-| Observability         | OpenTelemetry, Azure Monitor, Prometheus | Unified tracing, metrics, alerting                                 |
-| Security              | Zero Trust, Azure AD, Key Vault, RBAC | Secure authN/Z, credential mgmt, regulatory compliance                |
-
-### 1.3 Major Integration Points & Patterns
-- All user traffic via Portal API Gateway (Azure APIM/App Gateway).
-- Microservice comms: Async (event buses for core flows), sync (gRPC/REST for queries as required).
-- Legacy policy/claims system: Secure API adapters (REST), asynchronous policy/claim events.
-- Observability and logging: Centralized (Application Insights, Prometheus scrape/exporters).
-
-### 1.4 Solution Diagram
-
-```mermaid
-flowchart TB
-    subgraph azure["Azure Cloud"]
-        api["Portal API Gateway (Azure APIM)"]
-        subgraph ms["Microservices Layer"]
-            submission["Submission Service"]
-            quoting["Quoting Service"]
-            binding["Binding Service"]
-            fnol["FNOL Service"]
-            reporting["Reporting & Audit Service"]
-        end
-        auth["Identity Service (Azure AD/B2C)"]
-        cosmos["Cosmos DB"]
-        pg["Azure PostgreSQL"]
-        redis["Azure Redis Cache"]
-        eventhub["Event Hubs/Service Bus"]
-        observ["Observability Stack (OpenTelemetry/Azure Monitor)"]
-    end
-    web["Broker Portal (Web)"] --> api
-    api --> submission
-    api --> quoting
-    api --> binding
-    api --> fnol
-    api --> reporting
-    api --> auth
-    submission --> cosmos
-    quoting --> pg
-    quoting --cache--> redis
-    binding --> pg
-    fnol --> cosmos
-    fnol --> pg
-    submission --events--> eventhub
-    quoting --events--> eventhub
-    binding --events--> eventhub
-    fnol --events--> eventhub
-    ms --> observ
-    api --> observ
-    cosmos --> observ
-    pg --> observ
-    redis --> observ
-    eventhub --> observ
-    eventhub --"Legacy Policy/Core Systems"--> legacy["Core Insurance System (Integration APIs)"]
-```
+### 1.3 References
+- [1] BA-dynamic-agent/BRD.md (Business Requirements Document)
+- [2] PO-dynamic-agent/USER_STORIES.md (User Stories)
 
 ---
 
-## 2. Functional & Non-Functional Requirements Mapping
+## 2. Solution Architecture
 
-### 2.1 Functional Requirements (BRD Traceability)
+### 2.1 System Architecture Diagram
 
-| #  | Business Capability/Feature                | Service(s)           | Key Business Rules/Constraints                                       |
-|----|--------------------------------------------|----------------------|---------------------------------------------------------------------|
-| 1  | Submission creation & validation           | Submission           | Mutual exclusion of policy/claim #, format checks, NFR: <1s latency |
-| 2  | Quote generation & comparison              | Quoting              | Valid active policies only, coverage rules, NFR: <1s latency        |
-| 3  | Policy binding                            | Binding              | All required data validated; audit trail, NFR: <1s latency          |
-| 4  | FNOL claims registration/management        | FNOL                 | Active policies, unique claim #, valid data, audit, PII masking     |
-| 5  | Operational reporting & audit              | Reporting & Audit    | 7-year log retention, role-based access, 99.9% uptime, NFR          |
+The following diagram illustrates the core components and their interactions:
 
-### 2.2 Non-Functional Requirement Quantification
-
-| NFR        | Description                                                      | Value/Target                                |
-|------------|------------------------------------------------------------------|---------------------------------------------|
-| Latency    | Standard user actions (submissions, quoting, binding, FNOL ops)  | p95 < 1s                                    |
-| Throughout | Quotations generated per minute                                  | ≥ 250                                      |
-| Availability | Core portal uptime during business hours                       | ≥ 99.9%                                    |
-| Audit      | Retention for audit logs/trails                                  | 7 years                                    |
-| Security   | Authentication, PII masking, role-based access                   | Azure AD/B2C, Masked fields, RBAC           |
-| Compliance | Regulatory alignment, region                                     | North America P&C, SOX, WCAG AA             |
-| Cost       | Cloud spend (infra + 3rd party tooling)                          | ≤ $7,000/month (initial production ramp)    |
-
-### 2.3 Business Rule Enforcement Table (Sampling)
-
-| Rule Category           | Enforcement Location           | Mechanism                                |
-|------------------------|--------------------------------|------------------------------------------|
-| Mutual exclusion (entry) | Submission/FNOL, API Gateway  | API validation, shared library rule func |
-| Policy # format         | Submission, API Gateway        | Regex + error response                   |
-| Coverage allowed        | Quoting/Binding/FNOL           | Domain service filtering, schema checks  |
-| Audit triggers          | All services                   | CQRS + event logging, distributed traces |
-| Access control          | API Gateway, each service      | JWT, RBAC, claims                        |
-
----
-
-## 3. Key Workflow Diagrams
-
-### 3.1 Submission to Quote Flow
-
-```mermaid
-sequenceDiagram
-    participant Broker
-    participant Web as Portal UI
-    participant API as API Gateway
-    participant Sub as Submission Service
-    participant Quote as Quoting Service
-    participant Pg as PostgreSQL
-    participant Cosmos as Cosmos DB
-    Broker->>Web: Start submission
-    Web->>API: POST /submissions
-    API->>Sub: Validate & create
-    Sub->>Cosmos: Store submission
-    Sub-->>API: Submission success
-    API-->>Web: Response
-    Web->>API: POST /quotes
-    API->>Quote: Generate quote
-    Quote->>Cosmos: Read submission
-    Quote->>Pg: Calculate pricing/rules
-    Quote-->>API: Quote(s) + comparison
-    API-->>Web: Present quote options
-```
-
-### 3.2 Policy Binding and FNOL Flow
-
-```mermaid
-sequenceDiagram
-    participant Broker
-    participant Web as Portal UI
-    participant API as API Gateway
-    participant Bind as Binding Service
-    participant FNOL as FNOL Service
-    participant Pg as PostgreSQL
-    participant Cosmos as Cosmos DB
-    Broker->>Web: Bind selected quote
-    Web->>API: POST /bind
-    API->>Bind: Validate/compliance
-    Bind->>Pg: Update policy state
-    Bind-->>API: Bind success
-    API-->>Web: Show policy/binder
-    Broker->>Web: Submit FNOL
-    Web->>API: POST /fnol
-    API->>FNOL: Validate, create claim
-    FNOL->>Cosmos: Store FNOL
-    FNOL->>Pg: Link to policy, assign adjuster
-    FNOL-->>API: FNOL success
-    API-->>Web: Show claim status
-```
-
----
-
-## 4. API & Data Model Design
-
-### 4.1 Entity Definitions (Core)
-| Entity      | Primary Attributes                                                                               | Storage        | Partition Key(s)         |
-|-------------|--------------------------------------------------------------------------------------------------|----------------|--------------------------|
-| Submission  | submissionId, customerId, propertyInfo, coverageRequest, status, createdAt                       | Cosmos DB      | customerId               |
-| Policy      | policyId ('PR########'), status, coverage, effective/expiry dates, premium, brokerId, auditTrail | PostgreSQL     | policyId                 |
-| Quote       | quoteId, submissionId, policyId, pricing, deductibles, term, coverageOptions                     | PostgreSQL     | policyId                 |
-| FNOL Claim  | claimId (policyId+seq), lossType, lossDate, reportDate, amount, adjusterId, status               | Cosmos DB      | policyId                 |
-| User        | userId, role, broker info, authData, activityLog                                                 | Azure AD/B2C   | userId                   |
-| Audit Log   | action, actor, timestamp, affectedEntity, details                                                | PostgreSQL     | affectedEntity           |
-
-### 4.2 Data Partitioning & Modeling
-- Cosmos DB: Partition by high cardinality keys (customerId, policyId) for submissions, claims. Embed related FNOL details if claim volume is modest (<2MB doc), reference for high-update flows.
-- PostgreSQL: Policies, quotes, audit logs use policyId (PK), support regulatory snapshots.
-- Redis: Session and quote caching by userId, quoteId.
-
-### 4.3 Integration & Consistency Patterns
-- Submissions and FNOL claims use Cosmos DB with session consistency; quoted/rated policies use strong consistency in PostgreSQL.
-- Change feed for Cosmos DB triggers quote calculation/event emission (CQRS).
-- Async microservice integration using Azure Event Hubs (event sourced), Service Bus (command/query messages).
-- All API endpoints defined with OpenAPI 3.0+, async FastAPI patterns.
-
-### 4.4 API Sample (OpenAPI 3.0+)
-- **Submission:** `POST /submissions` (payload: customer, property, coverage)
-- **Quote:** `POST /quotes` (submissionId, coverageType), `GET /quotes/{id}`
-- **Bind:** `POST /bind` (quoteId)
-- **FNOL:** `POST /fnol` (policyId, claim details)
-- **Reporting:** `GET /reports`, `GET /auditlogs`
-
----
-
-## 5. Observability
-
-### 5.1 Signals Table
-| Component     | Metrics (SLIs)                | Logs          | Traces              | Alerts/Dashboards                    |
-|---------------|-------------------------------|--------------|---------------------|--------------------------------------|
-| Submission    | Submission latency, counts    | API           | Create/validate     | High error rate, slow response       |
-| Quoting       | Quote latency, option counts  | Pricing calc  | Quote request flow  | Quote failure, latency breach        |
-| Binding       | Bind latency, bind counts     | Status change | Bind request flow   | Bind failures, compliance breach     |
-| FNOL          | Claim latency, error count    | Claim create  | FNOL event flow     | Invalid data, fraud indicators       |
-| Reporting     | Report generation time        | Batch/Audit   | User activity flow  | Report error, unauthorized access    |
-| API Gateway   | Request count, auth failures  | Auth events   | All API flows       | Auth failure, latencies, 5xx alerts  |
-
-### 5.2 SLIs/SLOs
-| Service     | SLI            | SLO                                       |
-|-------------|---------------|--------------------------------------------|
-| Submission  | Latency p95   | <1s (99% of requests)                      |
-| Quoting     | Latency p95   | <1s (99% of requests)                      |
-| Binding     | Success rate  | >99.5% of transactions                     |
-| FNOL        | Latency p95   | <1s                                       |
-| Reporting   | Uptime        | 99.9% during business hours                |
-| API Gateway | Auth success  | 99.99% of attempts                         |
-
-### 5.3 Alerts & Dashboards
-- Azure Monitor/Prometheus dashboards per microservice: latency, errors, throughput, status.
-- Alerts: 5xx errors, authentication failures, compliance trigger events, batch errors.
-
----
-
-## 6. Scalability & Capacity
-
-### 6.1 Scaling Table
-| Component         | Scaling Mechanism               | Trigger/Limit                        | Est. Capacity          |
-|-------------------|---------------------------------|--------------------------------------|------------------------|
-| API Gateway       | Azure App Gateway autoscale     | CPU > 70%, reqs/sec > 200            | 1,500 reqs/min/node    |
-| Submission Svc    | AKS+HPAV, min 2, max 10 pods    | Latency p95 > 1s, queue backlog > 100| 100 rps/pod            |
-| Quoting Svc       | AKS+HPAV, min 2, max 10 pods    | Latency > 800ms, quote backlog > 20  | 150 rps/pod            |
-| Binding Svc       | AKS, event-driven scale         | Policy binds > 250/hr                | 50 binds/min/pod       |
-| FNOL Svc          | AKS, event-driven max 10 pods   | 1,000 FNOL/hr                        | 20 FNOL/min/pod        |
-| Reporting Svc     | Azure Functions scale out       | Report jobs > 10/concurrent          | 3 jobs/min/instance    |
-| Cosmos DB         | RU/s auto-scale 1K–50K          | RU usage > 70% capacity              | 10K ops/sec/50K RUs    |
-| PostgreSQL        | vCore scale up/down             | CPU > 80%, >2K conns                 | 10K TPS @ 8 vCores     |
-| Redis Cache       | Throughput scale                | Connections > 5K                     | 20K ops/sec/instance   |
-
-### 6.2 Capacity Rationale
-- Projection: ~1,000 brokers, each handling avg. 10 submissions/day, peak 250 concurrent brokers.
-- Quotes: Peak 50 concurrent quote generations/sec.
-- FNOL: Peak 500 claims/day, 2,000/wk (driven by event/catastrophe bursts).
-- Storage: Cosmos DB/multi-model + PostgreSQL, initial dataset ≤ 5TB, 12mo.
-
----
-
-## 7. Module Dependencies
-
-### 7.1 Dependency Table
-| Module                    | Depends On                  | Rationale                         |
-|---------------------------|-----------------------------|------------------------------------|
-| Submission Service        | API Gateway, Cosmos DB, Event Hub| Ingress, storage, event pub  |
-| Quoting Service           | Submission Svc, PostgreSQL, Redis, Event Hub | Needs submissions, data, cache |
-| Binding Service           | Quoting Svc, PostgreSQL, Event Hub | Binds generated quotes        |
-| FNOL Service              | Binding Svc, Cosmos DB, PostgreSQL, Event Hub | Needs active policies, store claims |
-| Reporting & Audit Service | All services, PostgreSQL    | Merges events, audits             |
-| API Gateway               | Auth Svc, All backend       | Auth, routing                     |
-| Observability Stack       | All services                | Metrics, logs, traces              |
-
-### 7.2 Dependency Graph
 ```mermaid
 flowchart TD
-    gateway["API Gateway"] --> submission["Submission Service"]
-    submission --> eventhub["Event Hub"]
-    submission --> cosmos["Cosmos DB"]
-    submission --> quoting["Quoting Service"]
-    quoting --> redis["Redis Cache"]
-    quoting --> pg["PostgreSQL"]
-    quoting --> eventhub
-    quoting --> binding["Binding Service"]
-    binding --> pg
-    binding --> eventhub
-    binding --> fnol["FNOL Service"]
-    fnol --> cosmos
-    fnol --> pg
-    fnol --> eventhub
-    reporting["Reporting & Audit Service"] --> pg
-    reporting --> eventhub
-    reporting --> cosmos
-    gateway --> auth["Identity Service"]
-    all_services["All Services"] --> observ["Observability Stack"]
+    UI["SPA UI"] --> API["Backend API"]
+    API --> Auth["Auth/RBAC"]
+    API --> Employer["Employer Service"]
+    API --> Employee["Employee Service"]
+    API --> Payroll["Payroll Service"]
+    API --> Policy["Policy Service"]
+    API --> Claim["Claims Service"]
+    Employer --> DB["SQLite DB"]
+    Employee --> DB
+    Payroll --> DB
+    Policy --> DB
+    Claim --> DB
+    Auth --> DB
+    API --> Obs["Observability (audit/log)"]
+    Obs --> DB
+```
+
+**Diagram Key:**
+- SPA UI: Single-Page Application frontend, HTML/JS
+- Backend API: FastAPI service layer for REST endpoints
+- Auth/RBAC: Authentication and Role-Based Access Control subsystem
+- Service modules: Employer, Employee, Payroll, Policy, Claims as modular backend business logic
+- SQLite DB: File-backed persistent storage
+- Observability: Audit, logs, metrics collection
+
+**Interaction Flow:**
+- SPA UI interacts with Backend API via HTTP REST endpoints (JSON)
+- API implements authentication/authorization (RBAC) for all sensitive actions
+- Service modules encapsulate entity business logic and communicate with DB
+- Observability module logs all required actions for audit and monitoring
+
+### 2.2 Component Overview
+
+**Browser SPA (HTML/JS):**
+- Employer onboarding, employee CRUD, payroll entry, policy admin, claim registration UI
+- Client-side validation, routing, session management; meets WCAG 2.1 AA
+
+**FastAPI Backend:**
+- Implements REST endpoints for all workflows (per PO stories/BRD)
+- Authenticates/authorizes users; enforces RBAC
+- Business logic for payroll/premium, policy, claim workflows
+- Audit logging and error handling per NFRs
+
+**SQLite DB:**
+- Persistence for all entities: Employer, Employee, Payroll, Policy, Claim, User, Rate, Audit Log
+- FEIN uniqueness (employer), indexed fields; classification/rates pre-loaded
+- Data lifecycle meets retention and compliance requirements
+
+---
+
+## 3. Data Model
+
+### 3.1 Entity Definitions
+
+| Entity      | Key Fields                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| Employer    | Legal Name, FEIN (unique), Address, Contact Name, Email, Phone, Account Status              |
+| Employee    | Full Name, Hire Date, Classification Code, DOB, Wage Type, Active Status, Employer FK       |
+| Payroll     | Employer FK, Reporting Period, Classification Code, Gross Payroll                           |
+| Policy      | Policy Number, Employer FK, Status, Effective/Expiry Dates, Premium                         |
+| Claim       | Claim ID, Employee FK, Incident Date/Time, Location, Injury Description, Medical Provider, Status |
+| User        | Username, Password Hash, Role, Employer FK                                                  |
+| Rate        | Classification Code, Rate Per $100 Payroll, Effective Dates                                 |
+| AuditLog    | Event Type, Timestamp, User, Entity, Action, Status, Details                                |
+
+### 3.2 Database Schema Highlights
+
+- FEIN is indexed and unique in Employer table
+- Classification codes validated against Rate table
+- Claims link to Employee, Policies link to Employer
+- SQLite is file-backed; periodic backup recommended (see ADRs)
+
+---
+
+## 4. API & Component Design
+
+### 4.1 APIs (FastAPI)
+
+**Endpoints (all JSON):**
+- /auth/register | POST | Register employer/user (FEIN uniqueness, password hashing)
+- /auth/login | POST | Authenticate (RBAC, session/token)
+- /employer | GET/PUT | Get/update employer info
+- /employee | GET/POST/PUT/DELETE | Employee CRUD
+- /payroll | GET/POST | Payroll entry, reporting period validation
+- /premium | GET | Premium calculation breakdown (by employer, class, period)
+- /policy | GET/POST/PUT | Policy lifecycle workflows, admin override
+- /claim | GET/POST | Injury claim registration/status
+- /audit | GET | Log events for compliance/audit
+
+### 4.2 SPA Component Design
+
+- UI built with modular JS (or a framework such as Vue/React if chosen, but vanilla JS valid and default)
+- Route-based navigation for onboarding, employee, payroll, policy, claims
+- Role/permissions enforced client-side (mirrored with backend)
+- Accessibility: All forms, views, error feedback, keyboard navigation; meets WCAG 2.1 AA
+
+---
+
+## 5. Non-Functional Requirements (NFRs)
+
+| NFR ID      | Requirement                             | Metric/Value                   |
+|-------------|------------------------------------------|-------------------------------|
+| BR-NFR.1    | Supported employer accounts              | 25 concurrent                  |
+| BR-NFR.1a   | Max employees per employer               | 1,000                         |
+| BR-NFR.2    | Supported browsers                       | Chrome, Firefox, Edge, Safari  |
+| BR-NFR.3    | Accessibility standard (frontend)        | WCAG 2.1 AA                    |
+| BR-NFR.4    | API/page response time                   | < 2 seconds p95                |
+| BR-NFR.5    | Data durability                          | Persistent in SQLite, nightly backup |
+| BR-NFR.6    | Security: Passwords                      | Bcrypt or Argon2, no plaintext |
+| BR-NFR.7    | Security: RBAC enforcement               | Roles enforced for all mod ops |
+| BR-NFR.8    | Auditability                             | All sensitive actions logged    |
+
+---
+
+## 6. Observability
+
+### 6.1 Signals Table
+
+| Signal            | Type      | SLI/SLO                        | Alerts           | Dashboard Notes                        |
+|-------------------|-----------|-------------------------------|------------------|-----------------------------------------|
+| login_success     | Log       | Auth success rate >99%        | <97% last hour   | User/account login trends              |
+| login_fail        | Log       | Unexpected spikes              | >5/min           | Alert per brute force rules            |
+| premium_calc_time | Metric    | p99 <2s                       | >2s p99          | Payroll/premium latency                |
+| api_error_count   | Log       | <1% failed API responses      | >5/min           | Errors by endpoint, severity           |
+| claim_submit      | Audit Log | All claim events logged        | Missing events   | Claims/reporting funnel                |
+| employer_reg      | Audit Log | All employer onboardings       | Drop in volume   | Weekly/monthy trends                   |
+| access_violation  | Log       | Unauthorized op tracked       | >=1 event        | Security filter, compliance dashboard  |
+
+### 6.2 SLO Alignment
+- All per NFRs above. Alerts required for API error, auth failures, missed audit event anomaly.
+- Prometheus/OpenTelemetry recommended for metric collection (config in FastAPI).
+
+---
+
+## 7. Scalability & Capacity
+
+### 7.1 Scalability Table
+
+| Component         | Scaling Mechanism         | Capacity Trigger / Limit           |
+|-------------------|--------------------------|------------------------------------|
+| FastAPI           | Process/thread pool       | 100 RPS (default); can horizontally scale with Uvicorn/gunicorn |
+| SQLite DB         | File-backed, single node  | ~10K employers, 10M rows; performance drops after 100 tps |
+| SPA Frontend      | Browser-based             | Unlimited by backend (subject to API scaling)
+| API endpoints     | Server process            | 50 concurrent API reqs (default async)
+
+- SQLite: node-limited; scale-up approach. For RPS >100 or stateful multi-instance, consider PostgreSQL.
+- SPA: Stateless, minimal backend load.
+
+---
+
+## 8. Module Dependencies
+
+### 8.1 Dependency Table
+
+| Module           | Depends On             | Notes               |
+|------------------|-----------------------|---------------------|
+| UI SPA           | Backend API           | Auth, CRUD, Data    |
+| Backend API      | SQLite DB, Auth       | Business logic      |
+| Auth/RBAC        | User/Employer Table   | Security, session   |
+| Payroll Service  | Employee, Rate, Payroll| Calc, validation    |
+| Policy Service   | Employer, Payroll, Policy | Workflow, rules  |
+| Claims Service   | Employer, Employee    | Linked operations   |
+| Observability    | All modules           | Audit, logging      |
+
+### 8.2 Module Dependency Graph
+
+```mermaid
+flowchart TD
+    UI["SPA UI"] --> API["Backend API"]
+    API --> Auth["Auth/RBAC"]
+    API --> Employer["Employer Service"]
+    API --> Employee["Employee Service"]
+    API --> Payroll["Payroll Service"]
+    API --> Policy["Policy Service"]
+    API --> Claim["Claims Service"]
+    Employer --> DB["SQLite DB"]
+    Employee --> DB
+    Payroll --> DB
+    Policy --> DB
+    Claim --> DB
+    Auth --> DB
+    API --> Obs["Observability (audit/log)"]
+    Obs --> DB
 ```
 
 ---
 
-## 8. Architecture Decision Records
+## 9. Architecture Decision Records (ADR)
 
-### ADR-001: Microservices & Domain Segregation
-- **Status:** Adopted (2026-12-08)
-- **Context:** Insurance broker workflow has distinct domains (submissions, quoting, binding, FNOL, reporting).
-- **Decision:** Implement microservices per domain, event-driven integration via Azure Event Hub/Service Bus.
-- **Options Considered:** Monolith, modular monolith, microservices.  
-- **Rationale:** Scalability, clear boundaries, independent deployment.
-- **Consequences:** Increased ops overhead, network complexity, flexibility for future expansion.
+### ADR-001: Tech Stack Selection
+**Status:** Accepted (2026-12-29)
+**Context:** Simplicity, maintainability, and speed are critical. Python 3.11+, FastAPI, SQLite, and a SPA (HTML/JS) frontend address all scope and NFRs efficiently for projected scale.
+**Decision:** Adopt Python 3.11+, FastAPI for backend, SQLite (file-backed, single-node) for storage, plain JS SPA for frontend.
+**Options:**
+- SQLite (Chosen): Portable, ACID, sufficient for requirements
+- PostgreSQL (Rejected): Overkill for projected usage; more ops overhead
+- Flask/Other Python web (Rejected): Less type safety, slower dev
+**Consequences:**
+- Easy local and cloud deployment
+- Limited for horizontal scale—PostgreSQL required for >10K entities or multi-node
 
-### ADR-002: Azure Managed Services
-- **Status:** Adopted (2026-12-08)
-- **Context:** Need for resilient, compliant, auditable platform.
-- **Decision:** Use Azure-managed PaaS/services for API, data, cache, messaging, auth, monitoring.
-- **Options Considered:** AWS, GCP, self-hosted Kubernetes.  
-- **Rationale:** Compliance controls, cost, managed infra.
-- **Consequences:** Azure dependency, streamlined operations.
+### ADR-002: FEIN Uniqueness & Validation
+**Status:** Accepted (2026-12-29)
+**Context:** Regulatory practice and fraud risk require unique, validated Federal Employer Identification Number per employer account.
+**Decision:** FEIN field, unique constraint + pre-insert validation at API and DB, validated format logic per user stories.
+**Options:**
+- Application + DB constraint (Chosen)
+- Application-only (Rejected): Race conditions possible
+**Consequences:**
+- Prevents duplicates/errors, as required
+- Unique error feedback enforced at all levels
 
-### ADR-003: Data Storage & Partitioning
-- **Status:** Adopted (2026-12-08)
-- **Context:** Mixed data types: structured (policy, quote), semi-structured (submission, FNOL), high-update/low-latency flows.
-- **Decision:** Use Cosmos DB for submissions/FNOL (partition by customerId/policyId), PostgreSQL for policies, quoting, auditing.
-- **Options Considered:** Single DB, dual storage, NoSQL only.
-- **Rationale:** Separates batch, event, and transactional workloads. Cosmos DB enables scalable claims/events, PostgreSQL enables compliance POVs.
-- **Consequences:** Integration complexity, capacity planning needed.
+### ADR-003: Password Security / Auth
+**Status:** Accepted (2026-12-29)
+**Context:** Security is mandatory. Passwords must not be stored plaintext; RBAC is required for all modules.
+**Decision:** Hash passwords with bcrypt/argon2, store only salt+hash; adopt FastAPI security modules. Session-based or token-based auth per FastAPI recommendations. Role-based access for all sensitive endpoints.
+**Options:**
+- Hashing (Chosen): Industry standard
+- Plaintext (Rejected): Fails NFRs, non-compliant
+**Consequences:**
+- Meets security/audit standards; supports regulatory compliance, extensible for MFA/future auth
 
-### ADR-004: Security & Identity
-- **Status:** Adopted (2026-12-08)
-- **Context:** Need for role-based broker/handler access, PII protections, compliance.
-- **Decision:** Azure AD/B2C, Key Vault, RBAC, Zero Trust principles. API Gateway for central ingress and security.
-- **Options Considered:** Custom auth, OpenID connect, 3rd-party IAM.
-- **Rationale:** Regulatory compliance, Azure integration.
-- **Consequences:** Must ensure all APIs use required JWT, bolster defense-in-depth.
+### ADR-004: Observability & Logging
+**Status:** Accepted (2026-12-29)
+**Context:** Regulatory and auditability requirements mandate logging all sensitive actions/changes, with operational metrics for errors/performance.
+**Decision:** Implement audit log table, log all entity changes, failed/succeeded logins, and RBAC events. Integrate OpenTelemetry/Prometheus for metrics.
+**Options:**
+- Application+DB logging (Chosen)
+- File-only (Rejected): Not queryable, prone to loss
+**Consequences:**
+- Enables monitoring, alerting, audit support with dashboards/alerts as specified
 
-### ADR-005: Observability Strategy
-- **Status:** Adopted (2026-12-08)
-- **Context:** Auditable, traceable workflows, NFR compliance, operational monitoring.
-- **Decision:** OpenTelemetry, Azure Monitor, Prometheus; distributed traces, service-level metrics; error/latency alerting.
-- **Options Considered:** Custom logs, only Application Insights, 3rd-party tools.
-- **Rationale:** Vendor-agnostic tracing, regulatory reporting. Dashboards integrate real-time and batch KPIs.
-- **Consequences:** Must train on tracing patterns, possible multiple tools.
+### ADR-005: Accessibility Compliance (SPA)
+**Status:** Accepted (2026-12-29)
+**Context:** App must be usable by all, per WCAG 2.1 AA; users may have accessibility needs.
+**Decision:** Adhere to WCAG 2.1 AA in all UI/UX, enforce during dev and testing; semantic HTML, ARIA where needed, keyboard navigation.
+**Options:**
+- Compliant UI (Chosen): Broader reach, risk reduction
+- Ignoring standards (Rejected): Non-compliance, legal/audit risk
+**Consequences:**
+- Ensures auditability, opens access, reduces regulatory risk
 
----
+### ADR-006: Periodic Backup Approach
+**Status:** Accepted (2026-12-29)
+**Context:** Data loss risk; SQLite file-based backup necessary
+**Decision:** Advise/note nightly or periodic file-level backup for production deployments (rsync/cron/managed service as per hosting environment)
+**Options:**
+- Nightly backup (Chosen)
+- Real-time replica (Rejected: out of scope, SQLite constraints)
+**Consequences:**
+- Meets basic durability NFR
+- Out of scope for automated failover, but path to scale-up provided
 
-## 9. Appendix: References & Trace
-- Traceability: All requirements mapped to BRD v1.0 (2026-12-08), business rules enforced as coded.
-- Upstream: "Property & Casualty Insurance Broker Portal BRD v1.0" (BA-dynamic-agent/BRD.md).
-- Tech Stack: Azure (managed), FastAPI/OpenAPI, Cosmos DB, PostgreSQL, Redis, Event Hubs, Terraform, GitHub Actions, OpenTelemetry, Zero Trust.
+### ADR-007: SPA Framework Choice
+**Status:** Accepted (2026-12-29)
+**Context:** Simplicity/vanilla JS default; can adopt Vue.js/React if complexity/scale grows
+**Decision:** Default to plain HTML/JS; if team chooses, substitute a mainstream SPA framework.
+**Options:**
+- Plain/spa JS (Chosen)
+- Vue/React (Optional, if justified)
+**Consequences:**
+- Maintains approachability, reduces ops lock-in
+
+### ADR-008: Regulatory Data Seeding
+**Status:** Accepted (2026-12-29)
+**Context:** Classification/rate data, and field-level compliance, are necessary on initial deployment
+**Decision:** Requires one-time migration script/run to load all core NCCI/state class codes, rates, and regulatory-required fields; included in setup checklist.
+**Options:**
+- Seed data (Chosen, startup script/migration)
+- Manual entry (Rejected: error-prone)
+**Consequences:**
+- Ensures operational readiness, prevents schema/setup blockers
 
 ---
